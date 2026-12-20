@@ -1,0 +1,10 @@
+# Search on the home screen: Y, one match opens the game's page.
+kbd luigis 3
+wait 2
+press Y
+wait 1
+shot hq01_page
+press B
+wait 1
+shot hq02_home
+quit

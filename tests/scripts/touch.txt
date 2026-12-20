@@ -1,0 +1,63 @@
+# Touch only: Splatoon 2 info and locked editor, settings, other game's file picker, exit by hint.
+wait 2
+tap 700 146
+wait 1
+shot t01_splat2_page
+tap 700 450
+wait 1
+shot t02_splat2_info
+tap 640 600
+wait 1
+tap 700 298
+wait 1
+shot t03_splat2_view_only
+tap 400 300
+wait 1
+shot t04_locked_msg
+tap 640 560
+wait 1
+drag 500 500 -300 10
+wait 1
+shot t05_hex_scrolled
+tap 1180 684
+wait 1
+tap 1180 684
+wait 1
+tap 110 375
+wait 1
+shot t06_settings_side
+tap 800 146
+wait 1
+shot t07_light_theme
+tap 800 526
+wait 1
+shot t08_encrypted_confirm
+tap 445 538
+wait 1
+kbd /etc/evil
+tap 800 602
+wait 2
+shot t09_bad_folder
+tap 640 450
+wait 1
+tap 110 153
+wait 1
+tap 700 450
+wait 1
+tap 700 222
+wait 1
+shot t10_no_savedat
+tap 640 440
+wait 1
+shot t11_picker
+tap 700 222
+wait 1
+shot t12_hex_other
+tap 1180 684
+wait 1
+tap 1180 684
+wait 1
+tap 1180 684
+wait 1
+shot t13_back_to_list
+quit

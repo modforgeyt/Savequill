@@ -1,0 +1,9 @@
+# Build output (the ready-made savequill.nro is attached to each GitHub release)
+build/
+*.elf
+*.nacp
+*.nro
+*.nso
+*.pfs0
+*.lst
+__pycache__/

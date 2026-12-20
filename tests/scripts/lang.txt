@@ -1,0 +1,56 @@
+# Languages: Settings in Spanish, then the home screen, Tools and a dialog; then German, Italian, French and
+# Portuguese for longer words.
+wait 2
+press DOWN
+press RIGHT
+press RIGHT
+press A
+wait 1
+hold DOWN 80
+press UP
+press UP
+press UP
+press A
+press A
+wait 1
+shot l01_settings_es
+press B
+wait 2
+shot l02_home_es
+press RIGHT
+press A
+wait 1
+shot l03_tools_es
+press A
+wait 1
+shot l04_dialog_es
+press B
+wait 1
+press B
+wait 1
+press LEFT
+press A
+wait 1
+hold DOWN 80
+press UP
+press UP
+press UP
+press A
+wait 1
+shot l05_settings_fr
+press A
+wait 1
+shot l06_settings_de
+press A
+wait 1
+shot l07_settings_it
+press A
+wait 1
+shot l08_settings_pt
+press B
+wait 2
+shot l09_home_pt
+press A
+wait 1
+shot l10_game_pt
+quit

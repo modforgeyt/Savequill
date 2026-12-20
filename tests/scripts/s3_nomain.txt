@@ -1,0 +1,15 @@
+# Splatoon 3 with no main file yet: the app explains how to get it and changes nothing.
+wait 2
+press DOWN
+press A
+wait 1
+shot s01_s3_page
+press A
+wait 1
+shot s02_s3_warning
+press A
+wait 1
+shot s03_s3_needs_main
+press A
+wait 1
+quit

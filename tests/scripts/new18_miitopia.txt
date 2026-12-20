@@ -1,0 +1,36 @@
+# 0.15.0 game menus: miitopia (steps from games2.txt up to opening the editor, then its own menu)
+wait 2
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+wait 1
+menus on
+press A
+wait 1
+wait 2
+shot miitopia_1_first_page
+press R
+wait 1
+shot miitopia_2_next_page
+press RIGHT
+wait 1
+shot miitopia_3_right_again
+press L
+press L
+press L
+wait 1
+shot miitopia_4_back_round
+tap 640 121
+wait 1
+shot miitopia_5_tab_tapped
+press MINUS
+wait 1
+shot miitopia_6_unlock_ask
+press B
+wait 1
+press B
+wait 2
+shot miitopia_7_left_editor

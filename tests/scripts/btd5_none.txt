@@ -1,0 +1,18 @@
+# Bloons TD 5 with no DGDATA profile in the save. Run with BTD5_NO_DGDATA=1.
+# Bloons TD 5: pick the profile, Unlock all, save, open again.
+wait 2
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+wait 1
+press A
+wait 1
+shot n1_none
+quit

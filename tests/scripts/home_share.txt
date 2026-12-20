@@ -1,0 +1,18 @@
+# Share: copy a save into a zip file on the SD card.
+wait 2
+press DOWN
+press RIGHT
+press A
+wait 2
+shot 01_pick
+press A
+wait 1
+shot 02_confirm
+press RIGHT
+press A
+wait 3
+shot 03_done
+press A
+press B
+wait 1
+shot 04_home

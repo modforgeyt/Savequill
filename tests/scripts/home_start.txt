@@ -1,0 +1,8 @@
+# X on a game tile starts the game after a question.
+wait 2
+press X
+wait 1
+shot 01_ask
+press RIGHT
+press A
+wait 2

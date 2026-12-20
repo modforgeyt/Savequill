@@ -1,0 +1,6 @@
+# The move fails (a file is in the way): the app says so and keeps using the old folder.
+wait 2
+shot 01_failed
+press A
+wait 2
+shot 02_main

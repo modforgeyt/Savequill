@@ -1,0 +1,18 @@
+# Touch: tap a tile, drag the row, tap a round button and a user picture.
+wait 2
+hdrag 900 280 -400 10
+wait 1
+tap 1053 278
+wait 2
+shot 01_tapped_tile
+press B
+wait 1
+tap 144 52
+wait 2
+shot 02_tapped_user
+tap 856 522
+wait 2
+shot 03_tapped_settings
+press B
+wait 1
+shot 04_home

@@ -1,0 +1,28 @@
+# Search in the list: several matches, one match (opens the page), and none.
+kbd zelda
+kbd odyssey
+kbd nothing like this
+wait 2
+press Y
+wait 1
+shot q01_zelda
+press DOWN
+press A
+wait 1
+shot q02_page
+press B
+wait 1
+press Y
+wait 1
+shot q03_odyssey
+press B
+wait 1
+press B
+wait 1
+press Y
+wait 1
+shot q04_none
+press A
+wait 1
+shot q05_list
+quit

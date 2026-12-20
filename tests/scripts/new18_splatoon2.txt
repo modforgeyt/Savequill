@@ -1,0 +1,35 @@
+# 0.15.0 game menus: splatoon2 (steps from games.txt up to opening the editor, then its own menu)
+wait 2
+press A
+wait 1
+shot g01_s2_page
+press A
+wait 1
+shot g02_s2_warning
+menus on
+press A
+wait 1
+wait 2
+shot splatoon2_1_first_page
+press R
+wait 1
+shot splatoon2_2_next_page
+press RIGHT
+wait 1
+shot splatoon2_3_right_again
+press L
+press L
+press L
+wait 1
+shot splatoon2_4_back_round
+tap 640 121
+wait 1
+shot splatoon2_5_tab_tapped
+press MINUS
+wait 1
+shot splatoon2_6_unlock_ask
+press B
+wait 1
+press B
+wait 2
+shot splatoon2_7_left_editor
