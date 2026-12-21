@@ -22,6 +22,7 @@ press DOWN
 press DOWN
 press DOWN
 press DOWN
+press DOWN
 press A
 wait 1
 shot g06_s2_numbers

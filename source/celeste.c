@@ -4,8 +4,10 @@
 // "Save research/Celeste") and were checked against a save from Viren070/NX_Saves.
 // Values are changed in place and the file keeps its size: the indentation between elements,
 // which XML readers skip, gives or takes the room.
-// Cheat Mode is the game's own way to open every chapter. Strawberries, hearts and cassettes per
-// chapter are lists of map positions, so they aren't editable.
+// Cheat Mode is the game's own way to open every chapter. Crystal hearts and cassettes are on/off
+// attributes of each chapter (<AreaStats ID="n" Cassette=...> and its three <AreaModeStats ... HeartGem=...>
+// for the A, B and C sides); the finished NX_Saves save has the 8 cassettes and 24 hearts of
+// chapters 1 to 7 and Core. Strawberries per chapter are lists of map positions, so they aren't editable.
 #include "games.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +16,7 @@
 #define CE_MIN_SIZE 64
 #define CE_MAX_SIZE (4u << 20)
 
-enum { G_STATS, G_ASSIST, NGROUPS };
+enum { G_STATS, G_ASSIST, G_HEARTS, NGROUPS };
 
 typedef struct { const char *tag, *name; bool is_bool; s64 min, max; bool bulk; } Item;
 
@@ -35,6 +37,12 @@ static const Item ASSIST[] = {
     { "GameSpeed", "Game speed, 10 is normal (Assist Mode)", false, 5, 10, false },
 };
 
+/* Chapters with a cassette and three crystal hearts, by the save's area ID. */
+static const struct { int id; const char *name; } CHAPTERS[] = {
+    { 1, "Forsaken City" }, { 2, "Old Site" }, { 3, "Celestial Resort" }, { 4, "Golden Ridge" },
+    { 5, "Mirror Temple" }, { 6, "Reflection" }, { 7, "The Summit" }, { 9, "Core" },
+};
+#define NCHAPTERS ((int)(sizeof(CHAPTERS) / sizeof(*CHAPTERS)))
 #define NSTATS  ((int)(sizeof(STATS) / sizeof(*STATS)))
 #define NASSIST ((int)(sizeof(ASSIST) / sizeof(*ASSIST)))
 
@@ -94,6 +102,69 @@ static bool read_val(const u8 *b, size_t n, const Item *it, s64 *v)
     return true;
 }
 
+/* The value of attribute name="..." in a chapter's own tag (mode -1) or in its mode-th <AreaModeStats>. */
+static bool area_attr(const u8 *b, size_t n, int area, int mode, const char *name, size_t *off, size_t *len)
+{
+    const u8 *areas = find(b, n, "<Areas>", 0);
+    if (!areas) return false;
+    const u8 *end = find(b, n, "</Areas>", (size_t)(areas - b));
+    if (!end) return false;
+    size_t lim = (size_t)(end - b);
+    char key[40];
+    snprintf(key, sizeof(key), "<AreaStats ID=\"%d\"", area);
+    const u8 *a = find(b, lim, key, (size_t)(areas - b));
+    if (!a) return false;
+    const u8 *a_end = find(b, lim, "</AreaStats>", (size_t)(a - b));
+    if (!a_end) return false;
+    size_t tag = (size_t)(a - b), tag_lim = (size_t)(a_end - b);
+    if (mode >= 0) {
+        size_t from = tag;
+        for (int m = 0; m <= mode; m++) {
+            const u8 *t = find(b, tag_lim, "<AreaModeStats ", from);
+            if (!t) return false;
+            tag = (size_t)(t - b);
+            from = tag + 1;
+        }
+    }
+    size_t close = tag;
+    while (close < tag_lim && b[close] != '>') close++;
+    if (close >= tag_lim) return false;
+    char at[40];
+    snprintf(at, sizeof(at), " %s=\"", name);
+    const u8 *v = find(b, close, at, tag);
+    if (!v) return false;
+    size_t s0 = (size_t)(v - b) + strlen(at), e = s0;
+    while (e < close && b[e] != '"') e++;
+    if (e >= close || e - s0 > 8) return false;
+    *off = s0;
+    *len = e - s0;
+    return true;
+}
+
+static bool read_attr_bool(const u8 *b, size_t n, int area, int mode, const char *name, s64 *v)
+{
+    size_t off, len;
+    if (!area_attr(b, n, area, mode, name, &off, &len)) return false;
+    if (len == 4 && !memcmp(b + off, "true", 4)) *v = 1;
+    else if (len == 5 && !memcmp(b + off, "false", 5)) *v = 0;
+    else return false;
+    return true;
+}
+
+/* A hearts-and-cassettes field id: "cassette:<area>" or "heart:<area>:<side 0 to 2>". */
+static bool parse_hid(const char *id, int *area, int *mode)
+{
+    char tail;
+    if (sscanf(id, "cassette:%d%c", area, &tail) == 1) { *mode = -1; return true; }
+    return sscanf(id, "heart:%d:%d%c", area, mode, &tail) == 2 && *mode >= 0 && *mode <= 2;
+}
+
+static bool chapter_known(int area)
+{
+    for (int i = 0; i < NCHAPTERS; i++) if (CHAPTERS[i].id == area) return true;
+    return false;
+}
+
 static bool ce_check(const u8 *b, size_t size, char *err, size_t errsz)
 {
     s64 v;
@@ -107,6 +178,33 @@ static bool ce_check(const u8 *b, size_t size, char *err, size_t errsz)
 static int ce_fields(const u8 *b, size_t size, int g, Field **out)
 {
     *out = NULL;
+    if (g == G_HEARTS) {
+        if (size < CE_MIN_SIZE || size > CE_MAX_SIZE) return 0;
+        Field *f = fields_alloc(NCHAPTERS * 4);
+        if (!f) return -1;
+        int k = 0;
+        static const char *const SIDE[3] = { "A-side", "B-side", "C-side" };
+        for (int c = 0; c < NCHAPTERS; c++) {
+            char label[96], id[32];
+            s64 v;
+            if (read_attr_bool(b, size, CHAPTERS[c].id, -1, "Cassette", &v)) {
+                snprintf(label, sizeof(label), "%s: cassette", CHAPTERS[c].name);
+                snprintf(id, sizeof(id), "cassette:%d", CHAPTERS[c].id);
+                field_int(&f[k], label, id, v, 0, 1, true);
+                f[k++].kind = FIELD_BOOL;
+            }
+            for (int m = 0; m < 3; m++)
+                if (read_attr_bool(b, size, CHAPTERS[c].id, m, "HeartGem", &v)) {
+                    snprintf(label, sizeof(label), "%s: crystal heart, %s", CHAPTERS[c].name, SIDE[m]);
+                    snprintf(id, sizeof(id), "heart:%d:%d", CHAPTERS[c].id, m);
+                    field_int(&f[k], label, id, v, 0, 1, true);
+                    f[k++].kind = FIELD_BOOL;
+                }
+        }
+        if (k == 0) { free(f); return 0; }
+        *out = f;
+        return k;
+    }
     int n;
     const Item *t = table(g, &n);
     if (!t || size < CE_MIN_SIZE || size > CE_MAX_SIZE) return 0;
@@ -145,7 +243,7 @@ static void ce_apply(u8 *b, size_t size, int g, const Field *f, int n)
 {
     int tn;
     const Item *t = table(g, &tn);
-    if (!t || size < CE_MIN_SIZE || size > CE_MAX_SIZE) return;
+    if ((!t && g != G_HEARTS) || size < CE_MIN_SIZE || size > CE_MAX_SIZE) return;
     size_t cap = size + (size_t)n * 40 + 64, len = size, last = 0;
     u8 *w = malloc(cap);
     if (!w) return;
@@ -154,6 +252,23 @@ static void ce_apply(u8 *b, size_t size, int g, const Field *f, int n)
     for (int k = 0; k < n; k++) {
         const Field *x = &f[k];
         if (!x->changed || x->value < x->min || x->value > x->max) continue;
+        if (g == G_HEARTS) {
+            int area, mode;
+            size_t off, l;
+            if (x->value < 0 || x->value > 1 || !parse_hid(x->id, &area, &mode) || !chapter_known(area) ||
+                !area_attr(w, len, area, mode, mode < 0 ? "Cassette" : "HeartGem", &off, &l) ||
+                !((l == 4 && !memcmp(w + off, "true", 4)) || (l == 5 && !memcmp(w + off, "false", 5))))
+                continue;
+            const char *text = x->value ? "true" : "false";
+            size_t nl = strlen(text);
+            if (len - l + nl > cap) continue;
+            memmove(w + off + nl, w + off + l, len - off - l);
+            memcpy(w + off, text, nl);
+            len = len - l + nl;
+            last = off + nl;
+            any = true;
+            continue;
+        }
         for (int i = 0; i < tn; i++) {
             if (strcmp(t[i].tag, x->id)) continue;
             size_t off, l;
@@ -221,7 +336,7 @@ static void ce_apply(u8 *b, size_t size, int g, const Field *f, int n)
     free(w);
 }
 
-static const char *const CE_GROUPS[] = { "Stats", "Assist and Cheat Mode" };
+static const char *const CE_GROUPS[] = { "Stats", "Assist and Cheat Mode", "Crystal hearts and cassettes" };
 _Static_assert(sizeof(CE_GROUPS) / sizeof(*CE_GROUPS) == NGROUPS, "groups");
 
 const GameMod MOD_CELESTE = { "Celeste", NGROUPS, CE_GROUPS, ce_check, ce_fields, ce_apply, "Turn on",

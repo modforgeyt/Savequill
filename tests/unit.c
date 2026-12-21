@@ -668,6 +668,13 @@ static void test_splat2_codec(const char *root)
         }
         CHECK(le32(plain + 0x25048 + 8 * 14) == 0xFFFFFFFFu && le32(plain + 0x25048 + 8 * 14 + 4) == 0);
     }
+    /* Hero Mode */
+    CHECK(count_fields(&MOD_SPLAT2, plain, pn, 3) == 2);
+    CHECK(get_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC4") == 1234 && get_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC8") == 7);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC4", 9999) > 0 && le32(plain + 0x3CBC4) == 9999);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC4", 10000) == 0 && set_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC8", 100) == 0);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 3, "0x3CBC8", 0) > 0 && le32(plain + 0x3CBC8) == 0);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 3, "0x25788", 5) == 0);   /* another group's value isn't written from here */
     /* food and drink tickets: 6 foods and 14 drinks, up to 99 */
     CHECK(count_fields(&MOD_SPLAT2, plain, pn, 2) == 20);
     CHECK(get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:0:-1") == 5 && get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:3") == 2);
@@ -1478,7 +1485,19 @@ static void test_pmok_ssbu_celeste(const char *root)
     CHECK(apply_one(&MOD_CELESTE, b, n, 0, "TotalDeaths", 123456789 / 10) == 0 && get_field(&MOD_CELESTE, b, n, 0, "TotalDeaths") == 12345678);
     CHECK(apply_one(&MOD_CELESTE, b, n, 1, "Invincible", 0) == 0 && get_field(&MOD_CELESTE, b, n, 1, "Invincible") == 0);
     CHECK(apply_one(&MOD_CELESTE, b, n, 0, "TotalDeaths", 0) == 0 && get_field(&MOD_CELESTE, b, n, 0, "TotalJumps") == 900);
+    /* crystal hearts and cassettes: only chapters in the save, and the file keeps its size */
+    CHECK(count_fields(&MOD_CELESTE, b, n, 2) == 8);
+    CHECK(get_field(&MOD_CELESTE, b, n, 2, "cassette:1") == 1 && get_field(&MOD_CELESTE, b, n, 2, "heart:1:0") == 1 &&
+          get_field(&MOD_CELESTE, b, n, 2, "heart:1:1") == 0 && get_field(&MOD_CELESTE, b, n, 2, "cassette:9") == 0);
+    CHECK(get_field(&MOD_CELESTE, b, n, 2, "cassette:0") == -999);   /* the prologue has none */
+    CHECK(apply_one(&MOD_CELESTE, b, n, 2, "heart:9:2", 1) == 0 && get_field(&MOD_CELESTE, b, n, 2, "heart:9:2") == 1 &&
+          get_field(&MOD_CELESTE, b, n, 2, "heart:9:1") == 0);
+    CHECK(apply_one(&MOD_CELESTE, b, n, 2, "cassette:1", 0) == 0 && get_field(&MOD_CELESTE, b, n, 2, "cassette:1") == 0 &&
+          get_field(&MOD_CELESTE, b, n, 2, "heart:1:0") == 1);
+    CHECK(get_field(&MOD_CELESTE, b, n, 0, "TotalDeaths") == 0 && memmem(b, n, "<Name>Madeline</Name>", 21));
     CHECK(unlock_all(&MOD_CELESTE, b, n) == 0 && get_field(&MOD_CELESTE, b, n, 1, "CheatMode") == 1);
+    CHECK(get_field(&MOD_CELESTE, b, n, 2, "cassette:1") == 1 && get_field(&MOD_CELESTE, b, n, 2, "cassette:9") == 1 &&
+          get_field(&MOD_CELESTE, b, n, 2, "heart:9:0") == 1 && get_field(&MOD_CELESTE, b, n, 2, "heart:1:2") == 1);
     CHECK(b && memmem(b, n, "<Name>Madeline</Name>", 21) && memmem(b, n, "</SaveData>", 11) && MOD_CELESTE.check(b, n, err, sizeof(err)));
     fuzz(&MOD_CELESTE, b, n, 3000);
     free(b);

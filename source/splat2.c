@@ -380,6 +380,11 @@ int splat2_encode_checked(u8 *plain, size_t plain_size, const u8 rnd[32], u8 **o
 #define OFF_TICKETS 0x25248 /* 0x40 entries of { s32 type, s32 ability id or -1, u32 amount }; empty: { -1, -1, 0 } */
 #define NTICKETS   0x40
 #define OFF_LEVEL  0x2B220 /* stored as level - 1 */
+/* Hero Mode (SaveDataMsn at 0x3AD58): Power Eggs and Sardinium, from wiki.oatmealdome.me/Save. */
+#define OFF_HERO_EGGS 0x3CBC4
+#define OFF_HERO_SARD 0x3CBC8
+#define MAX_HERO_EGGS 9999
+#define MAX_HERO_SARD 99
 
 #define MAX_MONEY  9999999
 #define MAX_SNAILS 999
@@ -411,7 +416,8 @@ bool splat2_editable(const u8 *plain, size_t plain_size)
 
 const char *splat2_group_name(int g)
 {
-    return g == S2_MAIN ? "Money, snails and level" : g == S2_CHUNKS ? "Ability chunks" : g == S2_TICKETS ? "Food and drink tickets" : "?";
+    return g == S2_MAIN ? "Money, snails and level" : g == S2_CHUNKS ? "Ability chunks" : g == S2_TICKETS ? "Food and drink tickets" :
+           g == S2_HERO ? "Hero Mode" : "?";
 }
 
 static void set_int(Field *f, const char *label, const char *id, s64 value, s64 min, s64 max)
@@ -497,6 +503,12 @@ int splat2_fields(const u8 *plain, size_t size, int g, Field **out)
             snprintf(id, sizeof(id), "slot:%d", i);
             set_int(&f[n++], label, id, amt, 1, MAX_CHUNK);
         }
+    } else if (g == S2_HERO) {
+        u32 eggs = rd32(plain + OFF_HERO_EGGS), sard = rd32(plain + OFF_HERO_SARD);
+        snprintf(id, sizeof(id), "0x%X", (unsigned)OFF_HERO_EGGS);
+        if (eggs <= MAX_HERO_EGGS) set_int(&f[n++], "Power Eggs (Hero Mode)", id, eggs, 0, MAX_HERO_EGGS);
+        snprintf(id, sizeof(id), "0x%X", (unsigned)OFF_HERO_SARD);
+        if (sard <= MAX_HERO_SARD) set_int(&f[n++], "Sardinium", id, sard, 0, MAX_HERO_SARD);
     } else if (g == S2_TICKETS) {
         for (int k = 0; k < NFOOD; k++) {
             int sl = ticket_slot(plain, FOOD[k].type, -1);
@@ -532,6 +544,10 @@ void splat2_apply(u8 *plain, size_t size, int g, const Field *f, int n)
             if (off == OFF_SNAILS && f[i].value > MAX_SNAILS) continue;
             if (off == OFF_LEVEL && (f[i].value < 1 || f[i].value > MAX_LEVEL)) continue;
             wr32(plain + off, off == OFF_LEVEL ? (u32)(f[i].value - 1) : (u32)f[i].value);
+        } else if (g == S2_HERO) {
+            u32 off = (u32)strtoul(id, NULL, 16);
+            if (off == OFF_HERO_EGGS && f[i].value >= 0 && f[i].value <= MAX_HERO_EGGS) wr32(plain + off, (u32)f[i].value);
+            if (off == OFF_HERO_SARD && f[i].value >= 0 && f[i].value <= MAX_HERO_SARD) wr32(plain + off, (u32)f[i].value);
         } else if (g == S2_CHUNKS) {
             int a = -1, slot = -1;
             char tail;

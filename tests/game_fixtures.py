@@ -2,7 +2,7 @@
 import os, struct, zlib
 
 def splat2_plain(money=123456, snails=42, level0=29, chunks=((1, 5), (7, 12), (13, 999)),
-                 tickets=((0, -1, 5), (4, 3, 2), (6, -1, 99))):
+                 tickets=((0, -1, 5), (4, 3, 2), (6, -1, 99)), hero=(1234, 7)):
     """The decoded body of a version 8 Splatoon 2 save. Empty chunk and ticket slots are
     { -1, 0 } and { -1, -1, 0 }, as in a real save from NX_Saves."""
     p = bytearray(0x10 + 0x88D50)
@@ -15,6 +15,7 @@ def splat2_plain(money=123456, snails=42, level0=29, chunks=((1, 5), (7, 12), (1
         struct.pack_into('<iI', p, 0x25048 + 8 * i, cid, amt)
         t = tickets[i] if i < len(tickets) else (-1, -1, 0)
         struct.pack_into('<iiI', p, 0x25248 + 12 * i, *t)
+    struct.pack_into('<II', p, 0x3CBC4, *hero)   # Hero Mode Power Eggs and Sardinium
     return bytes(p)
 
 def splat2(**kw):
@@ -278,7 +279,17 @@ def celeste(compact=False):
             '    <InfiniteStamina>false</InfiniteStamina>', '  </Assists>', '  <Name>Madeline</Name>',
             '  <TotalDeaths>41</TotalDeaths>', '  <TotalStrawberries>12</TotalStrawberries>',
             '  <TotalGoldenStrawberries>0</TotalGoldenStrawberries>', '  <TotalJumps>900</TotalJumps>',
-            '  <TotalWallJumps>80</TotalWallJumps>', '  <TotalDashes>300</TotalDashes>', '</SaveData>']
+            '  <TotalWallJumps>80</TotalWallJumps>', '  <TotalDashes>300</TotalDashes>', '  <Areas>']
+    # chapters as the real save writes them: the prologue (no cassette or hearts), Forsaken City with
+    # its cassette and A-side heart, and Core with nothing yet
+    for area, cas, hearts in ((0, 'false', ('false',) * 3), (1, 'true', ('true', 'false', 'false')), (9, 'false', ('false',) * 3)):
+        rows.append('    <AreaStats ID="%d" Cassette="%s">' % (area, cas))
+        rows.append('      <Modes>')
+        for h in hearts:
+            rows.append('        <AreaModeStats TotalStrawberries="0" Completed="false" Deaths="0" HeartGem="%s">' % h)
+            rows += ['          <Strawberries />', '          <Checkpoints />', '        </AreaModeStats>']
+        rows += ['      </Modes>', '    </AreaStats>']
+    rows += ['  </Areas>', '</SaveData>']
     if compact:
         rows = [r.strip() for r in rows]
     return '﻿'.encode() + ('' if compact else '\r\n').join(rows).encode()
