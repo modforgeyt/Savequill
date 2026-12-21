@@ -2,6 +2,7 @@
 #ifdef __SWITCH__
 #include "plat.h"
 #include "fsutil.h"
+#include "saves.h"
 #include <SDL.h>
 #include <curl/curl.h>
 #include <arpa/inet.h>
@@ -193,6 +194,13 @@ bool plat_path_allowed(const char *path) { return strncmp(path, "sdmc:/", 6) == 
 
 #define GAME_DEV "gamedata"
 #define CODE_DEV "gamecode"
+static char s_game_err[200];
+const char *plat_game_last_error(void) { return s_game_err; }
+static void game_err(const char *what, Result rc)
+{
+    if (rc) snprintf(s_game_err, sizeof(s_game_err), "%s: %s", what, rc_str(rc));
+    else snprintf(s_game_err, sizeof(s_game_err), "%s", what);
+}
 static int s_game_refs;
 static u64 s_game_app;
 static bool s_code_mounted, s_fsldr_ok;
@@ -259,10 +267,11 @@ bool plat_game_data_open(u64 app_id, char *root, size_t rootsz)
     game_data_unmount();
     FsFileSystem fs;
     /* Resolves the game wherever it is installed, with its update applied when the system does so. */
-    if (R_FAILED(fsOpenDataFileSystemByProgramId(&fs, app_id)) &&
-        R_FAILED(fsOpenFileSystemWithPatch(&fs, app_id, FsFileSystemType_ContentData)) &&
-        !game_fs_from_ncm(app_id, &fs)) return false;
-    if (fsdevMountDevice(GAME_DEV, fs) == -1) return false;   /* closes fs on failure */
+    Result rc = fsOpenDataFileSystemByProgramId(&fs, app_id);
+    if (R_FAILED(rc) && R_FAILED(fsOpenFileSystemWithPatch(&fs, app_id, FsFileSystemType_ContentData)) &&
+        !game_fs_from_ncm(app_id, &fs)) { game_err("Opening the game's files failed", rc); return false; }
+    if (fsdevMountDevice(GAME_DEV, fs) == -1) { game_err("Mounting the game's files failed", 0); return false; }   /* closes fs on failure */
+    s_game_err[0] = '\0';
     s_game_refs = 1;
     s_game_app = app_id;
     snprintf(root, rootsz, "%s:/", GAME_DEV);
@@ -279,7 +288,8 @@ bool plat_game_code_open(u64 app_id, char *root, size_t rootsz)
 {
     plat_game_code_close();
     if (!app_id || (app_id & 0xFFF) || !root || rootsz < sizeof(CODE_DEV ":/")) return false;
-    if (R_FAILED(ncmInitialize())) return false;
+    Result rc = ncmInitialize();
+    if (R_FAILED(rc)) { game_err("Reading the list of installed games failed", rc); return false; }
     /* The update first: an update holds the whole ExeFS of the newer version. Then the game itself. */
     const u64 ids[2] = { app_id | 0x800, app_id };
     NcmStorageId st[2];
@@ -287,17 +297,23 @@ bool plat_game_code_open(u64 app_id, char *root, size_t rootsz)
     bool have[2];
     for (int i = 0; i < 2; i++) have[i] = program_content(ids[i], &st[i], path[i]);
     ncmExit();
-    if (!have[0] && !have[1]) return false;
+    if (!have[0] && !have[1]) { game_err("The game isn't installed on this Switch", 0); return false; }
     /* The same call the system uses to start a game. Some setups don't allow it: then the caller
-     * falls back to a copy on the SD card. */
-    s_fsldr_ok = R_SUCCEEDED(fsldrInitialize());
+     * offers the other ways. */
+    rc = fsldrInitialize();
+    s_fsldr_ok = R_SUCCEEDED(rc);
+    if (!s_fsldr_ok) { game_err("The system didn't let the app open the game's program (fsp-ldr)", rc); return false; }
     FsFileSystem fs;
     bool ok = false;
-    for (int i = 0; i < 2 && !ok && s_fsldr_ok; i++) {
+    for (int i = 0; i < 2 && !ok; i++) {
         FsCodeInfo info;
-        if (have[i]) ok = R_SUCCEEDED(fsldrOpenCodeFileSystem(&info, app_id, st[i], path[i], FsContentAttributes_All, &fs));
+        if (!have[i]) continue;
+        rc = fsldrOpenCodeFileSystem(&info, app_id, st[i], path[i], FsContentAttributes_All, &fs);
+        ok = R_SUCCEEDED(rc);
     }
-    if (!ok || fsdevMountDevice(CODE_DEV, fs) == -1) { plat_game_code_close(); return false; }   /* mount closes fs on failure */
+    if (!ok) { game_err("Opening the game's program failed", rc); plat_game_code_close(); return false; }
+    if (fsdevMountDevice(CODE_DEV, fs) == -1) { game_err("Mounting the game's program failed", 0); plat_game_code_close(); return false; }   /* mount closes fs on failure */
+    s_game_err[0] = '\0';
     s_code_mounted = true;
     snprintf(root, rootsz, "%s:/", CODE_DEV);
     return true;
@@ -309,6 +325,94 @@ void plat_game_code_close(void)
     s_code_mounted = false;
     if (s_fsldr_ok) fsldrExit();
     s_fsldr_ok = false;
+}
+
+/* ---------- the running game's memory (read only) ---------- */
+
+#define MAIN_IMAGE_MAX (256u << 20)
+#define DATA_READ_MAX  (64u << 20)    /* data is followed by zeroed memory (bss): read only its start */
+
+static bool read_debug(Handle h, u64 addr, u8 *dst, u64 len)
+{
+    while (len) {
+        u64 k = len > 0x100000 ? 0x100000 : len;
+        if (R_FAILED(svcReadDebugProcessMemory(dst, h, addr, k))) return false;
+        dst += k;
+        addr += k;
+        len -= k;
+    }
+    return true;
+}
+
+/* Reads one module (code, then read-only data, then data) of a process opened for debugging. */
+static u8 *read_module(Handle h, u64 base, u64 msize, size_t *n, u32 off[3], u32 size[3], char *err, size_t errsz)
+{
+    static const u32 WANT[3] = { Perm_Rx, Perm_R, Perm_Rw };
+    if (msize == 0 || msize > MAIN_IMAGE_MAX) { snprintf(err, errsz, "The game's main program has an unexpected size."); return NULL; }
+    int seg = 0;
+    u64 addr = base, end = base + msize;
+    while (addr < end && seg < 3) {
+        MemoryInfo mi;
+        u32 pi;
+        Result rc = svcQueryDebugProcessMemory(&mi, &pi, h, addr);
+        if (R_FAILED(rc) || mi.size == 0 || mi.addr + mi.size <= addr) break;
+        u64 rend = mi.addr + mi.size < end ? mi.addr + mi.size : end;
+        if ((mi.perm & (Perm_R | Perm_W | Perm_X)) == WANT[seg]) {
+            u64 len = rend - addr;
+            if (seg == 2 && len > DATA_READ_MAX) len = DATA_READ_MAX;
+            off[seg] = (u32)(addr - base);
+            size[seg] = (u32)len;
+            seg++;
+        }
+        addr = rend;
+    }
+    if (seg < 3) { snprintf(err, errsz, "The game's main program isn't laid out as expected."); return NULL; }
+    size_t total = (size_t)off[2] + size[2];
+    u8 *img = malloc(total);
+    if (!img) { snprintf(err, errsz, "Not enough memory to read the game (%u MB). Open the app by holding R while starting a game.", (unsigned)(total >> 20)); return NULL; }
+    for (int k = 0; k < 3; k++)
+        if (!read_debug(h, base + off[k], img + off[k], size[k])) {
+            free(img);
+            snprintf(err, errsz, "Reading the game's memory failed.");
+            return NULL;
+        }
+    *n = total;
+    return img;
+}
+
+u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *running, char *err, size_t errsz)
+{
+    *n = 0;
+    *running = false;
+    err[0] = '\0';
+    if (!plat_applet_mode()) return NULL;   /* opened as a game itself: no other game runs */
+    u64 pid = 0, tid = 0;
+    Result rc = pmdmntInitialize();
+    if (R_FAILED(rc)) return NULL;
+    rc = pmdmntGetApplicationProcessId(&pid);
+    if (R_SUCCEEDED(rc)) rc = pmdmntGetProgramId(&tid, pid);
+    pmdmntExit();
+    if (R_FAILED(rc) || tid != app_id) return NULL;
+    *running = true;
+    LoaderModuleInfo mods[16];
+    s32 nm = 0;
+    rc = ldrDmntInitialize();
+    if (R_SUCCEEDED(rc)) {
+        rc = ldrDmntGetProcessModuleInfo(pid, mods, 16, &nm);
+        ldrDmntExit();
+    }
+    if (R_FAILED(rc) || nm <= 0 || nm > 16) {
+        snprintf(err, errsz, "Listing the game's program parts failed: %s", rc_str(rc));
+        return NULL;
+    }
+    /* Games load rtld first, then main, then the SDK; with only two parts, main is first. */
+    int m = nm > 2 ? 1 : 0;
+    Handle h;
+    rc = svcDebugActiveProcess(&h, pid);
+    if (R_FAILED(rc)) { snprintf(err, errsz, "The system didn't let the app read the game's memory: %s", rc_str(rc)); return NULL; }
+    u8 *img = read_module(h, mods[m].base_address, mods[m].size, n, off, size, err, errsz);
+    svcCloseHandle(h);   /* lets the game go on as before */
+    return img;
 }
 
 /* ---------- home screen ---------- */

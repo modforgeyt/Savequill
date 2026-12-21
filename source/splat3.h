@@ -45,6 +45,12 @@ bool splat3_set(S3Work *w, const char *const *path, int np, s64 value);
 
 /* The ability enum text in the game's main file, for gear records. out gets a copy. */
 bool splat3_abilities_from_main(const u8 *nso, size_t n, char *out, size_t outsz, char *err, size_t errsz);
+/* The same two, from an image of main as it is in a running game's memory: off and size give the
+ * code, read-only data and data segments within img, in that order. */
+bool splat3_table_from_image(const u8 *img, size_t n, const u32 off[3], const u32 size[3], u32 table[S3_TABLE_N],
+                             char *err, size_t errsz);
+bool splat3_abilities_from_image(const u8 *img, size_t n, const u32 off[3], const u32 size[3], char *out, size_t outsz,
+                                 char *err, size_t errsz);
 
 /* Unlocking, the way Kalamar's unlock_all does it (checked in game by its authors): each new id
  * goes into the player's ownership map with a record made from an owned item's record, and,

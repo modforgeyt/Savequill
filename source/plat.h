@@ -58,6 +58,14 @@ void plat_game_data_close(void);
  * reads and decrypts them, so the app needs no keys. Fills root with e.g. "gamecode:/". */
 bool plat_game_code_open(u64 app_id, char *root, size_t rootsz);
 void plat_game_code_close(void);
+/* Why the last plat_game_code_open or plat_game_data_open failed, in a few words with the system's
+ * error code, for the player to pass on. Empty if nothing failed. */
+const char *plat_game_last_error(void);
+/* When app_id is the game running right now (the app was opened over it from the Album), reads its
+ * main program from the game's memory. Returns a malloc'd image of main, with the code, read-only data
+ * and data segments' offsets and sizes in it. *running tells whether that game is running at all;
+ * when it is and reading fails, err says why. Reads only: nothing in the game is changed. */
+u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *running, char *err, size_t errsz);
 
 /* ---------- home screen ---------- */
 typedef struct {

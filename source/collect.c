@@ -814,11 +814,11 @@ static bool s3_path(char *out, size_t outsz, const char *file)
     return r > 0 && (size_t)r < outsz;
 }
 
-static bool s3_load_table(u32 t[S3_TABLE_N])
+static bool s3_load_table_from(const char *name, u32 t[S3_TABLE_N])
 {
     char p[PATH_LEN];
     u8 b[4 + 4 * S3_TABLE_N + 1];
-    if (!s3_path(p, sizeof(p), "key_table.bin")) return false;
+    if (!s3_path(p, sizeof(p), name)) return false;
     FILE *f = fopen(p, "rb");
     if (!f) return false;
     size_t got = fread(b, 1, sizeof(b), f);
@@ -828,19 +828,27 @@ static bool s3_load_table(u32 t[S3_TABLE_N])
     return true;
 }
 
-static bool s3_store_table(const u32 t[S3_TABLE_N])
+static bool s3_load_table(u32 t[S3_TABLE_N]) { return s3_load_table_from("key_table.bin", t); }
+
+/* The table read from the running game is kept apart until it has opened a save. */
+#define S3_RUNNING_TABLE "key_table_from_game.bin"
+
+static bool s3_store_table_as(const char *name, const u32 t[S3_TABLE_N])
 {
     char dir[PATH_LEN], p[PATH_LEN];
     u8 b[4 + 4 * S3_TABLE_N];
-    if (!s3_path(dir, sizeof(dir), "") || !s3_path(p, sizeof(p), "key_table.bin") || fs_mkdirs(dir) != 0) return false;
+    if (!s3_path(dir, sizeof(dir), "") || !s3_path(p, sizeof(p), name) || fs_mkdirs(dir) != 0) return false;
     memcpy(b, S3_KT_MAGIC, 4);
     for (int k = 0; k < S3_TABLE_N; k++) put32(b + 4 + 4 * k, t[k]);
     FILE *f = fopen(p, "wb");
     if (!f) return false;
     bool ok = fwrite(b, 1, sizeof(b), f) == sizeof(b);
     if (fclose(f) != 0) ok = false;
+    if (!ok) remove(p);
     return ok;
 }
+
+static bool s3_store_table(const u32 t[S3_TABLE_N]) { return s3_store_table_as("key_table.bin", t); }
 
 static u8 *s3_read_main(const char *path, size_t *n)
 {
@@ -866,6 +874,55 @@ static u8 *s3_game_main(size_t *n)
     u8 *m = path_join(p, sizeof(p), root, "main") ? s3_read_main(p, n) : NULL;
     plat_game_code_close();
     return m;
+}
+
+/* Keeps the ability names, if they look right. */
+static void s3_keep_abilities(const char *t)
+{
+    char p[PATH_LEN];
+    s32 v;
+    if (!s3_path(p, sizeof(p), "abilities.txt") || !s3_enum_value(t, "MainInk_Save", 12, &v) || v != 0) return;
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    size_t len = strlen(t);
+    bool wrote = fwrite(t, 1, len, f) == len;
+    if (fclose(f) != 0 || !wrote) remove(p);
+}
+
+bool collect_splat3_running(void)
+{
+    size_t n = 0;
+    u32 off[3], size[3];
+    bool running = false;
+    char err[300] = "";
+    ui_busy("Looking for Splatoon 3 running...");
+    u8 *img = plat_running_main(S3_TITLE_ID, &n, off, size, &running, err, sizeof(err));
+    if (!running) return false;
+    if (img) {
+        ui_busy("Reading the key from Splatoon 3...");
+        u32 t[S3_TABLE_N];
+        char *ab = calloc(1, S3_ENUM_MAX + 1);
+        char aerr[200];
+        bool tok = splat3_table_from_image(img, n, off, size, t, err, sizeof(err));
+        bool aok = ab && splat3_abilities_from_image(img, n, off, size, ab, S3_ENUM_MAX + 1, aerr, sizeof(aerr));
+        free(img);
+        char dir[PATH_LEN];
+        if (aok && s3_path(dir, sizeof(dir), "") && fs_mkdirs(dir) == 0) s3_keep_abilities(ab);
+        free(ab);
+        if (tok && s3_store_table_as(S3_RUNNING_TABLE, t)) {
+            ui_message("Key read from Splatoon 3",
+                       "The save's key was read from the game that's running. The save can't be opened while the game "
+                       "runs, so:\n\n1. Press Home, then X, to close Splatoon 3.\n2. Open Edit collectables again.\n\n"
+                       "The key is checked against your save's checksum before anything is changed, so a wrong key "
+                       "can't be used. The game itself wasn't changed.");
+            return true;
+        }
+        if (tok) snprintf(err, sizeof(err), "The key couldn't be written to the SD card.");
+    }
+    ui_message("Can't read the key from Splatoon 3",
+               "Splatoon 3 is running, but the app couldn't read the save's key from it. Nothing was changed.\n\n"
+               "Details: %s\n\nThe save can't be opened while the game runs: press Home, then X, to close it.", err);
+    return true;
 }
 
 /* The ability names, kept from the main file (gear records need them). NULL if not known. */
@@ -908,12 +965,16 @@ static char *s3_abilities(void)
 
 /* The game's item lists for "Unlock items": from the installed game's RSDB folder (its update
  * included), else from a copy on the SD card. On return rsdb holds the SD card path. */
+static char s3_items_why[200];
 static bool s3_items_load(S3Items *it, char *rsdb, size_t rsdbsz)
 {
     struct stat st;
     char root[PATH_LEN], dir[PATH_LEN], err[400] = "";
     bool ok = false, tried = false;
-    if (plat_game_data_open(S3_TITLE_ID, root, sizeof(root))) {
+    s3_items_why[0] = '\0';
+    if (!plat_game_data_open(S3_TITLE_ID, root, sizeof(root))) {
+        snprintf(s3_items_why, sizeof(s3_items_why), "%s", plat_game_last_error());
+    } else {
         if (path_join(dir, sizeof(dir), root, "RSDB") && stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) {
             tried = true;
             char *abil = s3_abilities();
@@ -957,6 +1018,16 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
     int e = S3_BAD_CHECK;
     bool had_table = s3_load_table(s3_table);
     if (had_table) e = splat3_decode(s3_table, orig, size, &plain, &pn);
+    if (e == S3_BAD_CHECK && s3_load_table_from(S3_RUNNING_TABLE, s3_table)) {
+        /* read from the running game earlier: keep it once it has opened this save */
+        e = splat3_decode(s3_table, orig, size, &plain, &pn);
+        if (e == S3_OK && s3_store_table(s3_table)) {
+            char p[PATH_LEN];
+            if (s3_path(p, sizeof(p), S3_RUNNING_TABLE)) remove(p);
+            ui_message("Key table found", "The key read from Splatoon 3 opened this save, so it's the right one. It's kept on "
+                       "the SD card now.");
+        }
+    }
 
     if (e == S3_BAD_CHECK) {
         char mainp[PATH_LEN], err[300];
@@ -977,19 +1048,17 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
         struct stat st;
         bool have_copy = s3_path(mainp, sizeof(mainp), "main") && stat(mainp, &st) == 0;
         if (!table_ok && !have_copy) {
-            ui_message("One file from your game is needed",
-                       "%s%sSplatoon 3's save is locked with a key table that is inside the game itself. "
-                       "This app doesn't include it, so it reads it from your own copy:\n\n"
-                       "1. With nxdumptool, dump the ExeFS of Splatoon 3's latest update.\n"
-                       "2. Copy the file named main from that dump to\n   %s\n"
-                       "3. Open this again. The app then keeps only the small key table, and you can delete main.\n\n"
-                       "Nothing was changed.",
-                       had_table ? "The saved key table doesn't open this save (the game may have been updated).\n\n" : "",
-                       game_read ? "Splatoon 3 on this Switch doesn't open this save. If the save is from a newer "
-                                   "version, update the game and try again. Or:\n\n"
-                                 : "Splatoon 3 couldn't be read on this Switch (it may not be installed here, or this "
-                                   "setup doesn't allow it; holding R while opening a game gives the app more memory).\n\n",
-                       mainp);
+            const char *why = plat_game_last_error();
+            ui_message("The save's key is needed",
+                       "%s%sThe save is locked with a key inside the game. To read it from your game:\n"
+                       "1. Start Splatoon 3, press Home, and open Savequill from the Album.\n"
+                       "2. Open Splatoon 3, then Edit collectables: the app reads the key.\n"
+                       "3. Close the game (Home, then X) and open Edit collectables again.\n\n"
+                       "Or put main from an nxdumptool ExeFS dump in %s%s%s\n\nNothing was changed.",
+                       had_table ? "The saved key doesn't open this save (the game may have been updated).\n\n" : "",
+                       game_read ? "Splatoon 3's program on this Switch doesn't open this save. If the save is from a "
+                                   "newer version, update the game and try again.\n\n" : "",
+                       mainp, !game_read && why[0] ? "\n\nDetails: " : "", !game_read && why[0] ? why : "");
             free(orig);
             return;
         }
@@ -1044,7 +1113,7 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
             ui_message("Nothing to edit", "The save opened, but none of the values this editor knows are in it. Nothing was changed.");
         } else {
             u32 v = splat3_version(plain);
-            char unl[1400];
+            char unl[2200];
             if (have_items)
                 snprintf(unl, sizeof(unl), "\n\nUnlock items adds weapons, gear, banners, title words and emotes from your game's own "
                          "lists. Nintendo's servers see what you own when you play online, and owning things you haven't earned "
@@ -1053,7 +1122,8 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
             else
                 snprintf(unl, sizeof(unl), "\n\nTo unlock weapons, gear, banners, title words and emotes, the app needs the "
                          "game's item lists. It couldn't read them from Splatoon 3 on this Switch, so dump the RomFS of "
-                         "Splatoon 3 with its latest update in nxdumptool, then copy its RSDB folder to\n%s", rsdb);
+                         "Splatoon 3 with its latest update in nxdumptool, then copy its RSDB folder to\n%s%s%s", rsdb,
+                         s3_items_why[0] ? "\n\nDetails: " : "", s3_items_why);
             ui_message("Before you edit", "%s\n\nMoney, snails and Level are also kept on Nintendo's servers, so going online may put the "
                        "server's numbers back, and Nintendo may see the change.\n\nThis save's checksum checked out "
                        "(game version %u.%u.%u), so it decrypted correctly. Still, compare Money, snails and Level with the "

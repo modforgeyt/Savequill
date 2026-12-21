@@ -541,6 +541,49 @@ void plat_game_code_close(void)
     s_code_open = false;
 }
 
+const char *plat_game_last_error(void) { return getenv("HOST_GAME_ERR") ? getenv("HOST_GAME_ERR") : ""; }
+
+/* The PC build's "running game": HOST_ROOT/running/<TITLEID>/main, an uncompressed NSO laid out as in
+ * memory. HOST_RUNNING_FAIL=1 makes reading it fail. */
+u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *running, char *err, size_t errsz)
+{
+    char p[1024];
+    *n = 0;
+    *running = false;
+    err[0] = '\0';
+    snprintf(p, sizeof(p), "%s/running/%016llX/main", s_root, (unsigned long long)app_id);
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    *running = true;
+    if (getenv("HOST_RUNNING_FAIL")) { fclose(f); snprintf(err, errsz, "test failure"); return NULL; }
+    fseek(f, 0, SEEK_END);
+    long fl = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *nso = fl > 0x100 && fl < (64L << 20) ? malloc((size_t)fl) : NULL;
+    bool ok = nso && fread(nso, 1, (size_t)fl, f) == (size_t)fl && !memcmp(nso, "NSO0", 4);
+    fclose(f);
+    u8 *img = NULL;
+    if (ok) {
+        u32 fo[3];
+        for (int k = 0; k < 3; k++) {
+            fo[k] = (u32)nso[0x10 + 0x10 * k] | (u32)nso[0x11 + 0x10 * k] << 8 | (u32)nso[0x12 + 0x10 * k] << 16 | (u32)nso[0x13 + 0x10 * k] << 24;
+            off[k] = (u32)nso[0x14 + 0x10 * k] | (u32)nso[0x15 + 0x10 * k] << 8 | (u32)nso[0x16 + 0x10 * k] << 16 | (u32)nso[0x17 + 0x10 * k] << 24;
+            size[k] = (u32)nso[0x18 + 0x10 * k] | (u32)nso[0x19 + 0x10 * k] << 8 | (u32)nso[0x1A + 0x10 * k] << 16 | (u32)nso[0x1B + 0x10 * k] << 24;
+            if ((u64)fo[k] + size[k] > (u64)fl || (u64)off[k] + size[k] > (64u << 20)) ok = false;
+        }
+        if (ok && (nso[0xC] & 7)) ok = false;   /* must be uncompressed */
+        size_t total = ok ? (size_t)off[2] + size[2] : 0;
+        if (ok && (img = calloc(1, total))) {
+            for (int k = 0; k < 3; k++) memcpy(img + off[k], nso + fo[k], size[k]);
+            *n = total;
+        }
+    }
+    free(nso);
+    if (!img) snprintf(err, errsz, "bad test image");
+    else remove(p);   /* as if the player then closed the game */
+    return img;
+}
+
 bool plat_path_allowed(const char *path)
 {
     size_t n = strlen(s_root);

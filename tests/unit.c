@@ -839,6 +839,44 @@ static void test_splat3(const char *root)
     free(m2);
     CHECK(!splat3_table_from_main((const u8 *)"NSO0", 4, got, err, sizeof(err)));
     CHECK(!splat3_table_from_main(NULL, 0, got, err, sizeof(err)));
+
+    /* the same from main as laid out in a running game's memory (made from the uncompressed file) */
+    u8 *raw = load(root, "s3_main_raw.nso", &n);
+    CHECK(raw != NULL);
+    if (raw) {
+        u32 fo[3], off[3], sz[3];
+        for (int k = 0; k < 3; k++) { fo[k] = le32(raw + 0x10 + 0x10 * k); off[k] = le32(raw + 0x14 + 0x10 * k); sz[k] = le32(raw + 0x18 + 0x10 * k); }
+        size_t in = (size_t)off[2] + sz[2];
+        u8 *img = calloc(1, in);
+        for (int k = 0; img && k < 3; k++) memcpy(img + off[k], raw + fo[k], sz[k]);
+        memset(got, 0, sizeof(got));
+        CHECK(img && splat3_table_from_image(img, in, off, sz, got, err, sizeof(err)) && !memcmp(got, t, sizeof(got)));
+        char *ab = malloc(9000);
+        CHECK(ab && img && splat3_abilities_from_image(img, in, off, sz, ab, 9000, err, sizeof(err)) &&
+              !strncmp(ab, "None = -1 , MainInk_Save = 0", 28));
+        CHECK(!img || !splat3_abilities_from_image(img, in, off, sz, ab, 20, err, sizeof(err)));   /* too small */
+        /* bad layouts: segments outside the image, out of order, empty */
+        u32 o2[3] = { off[0], off[1], off[2] }, s2[3] = { sz[0], sz[1], sz[2] };
+        s2[2] = sz[2] + 1;
+        CHECK(!splat3_table_from_image(img, in, o2, s2, got, err, sizeof(err)));
+        s2[2] = sz[2]; o2[1] = off[2]; o2[2] = off[1];
+        CHECK(!splat3_table_from_image(img, in, o2, s2, got, err, sizeof(err)));
+        o2[1] = off[1]; o2[2] = off[2]; s2[0] = 0;
+        CHECK(!splat3_table_from_image(img, in, o2, s2, got, err, sizeof(err)));
+        CHECK(!splat3_table_from_image(NULL, in, off, sz, got, err, sizeof(err)));
+        CHECK(!splat3_table_from_image(img, 0, off, sz, got, err, sizeof(err)));
+        u8 *c = img ? malloc(in) : NULL;
+        for (int r = 0; c && r < 300; r++) {   /* damaged memory: no crash or out-of-bounds read */
+            memcpy(c, img, in);
+            for (int j = 0; j < 1 + r % 4; j++) c[(size_t)rand() % in] = (u8)rand();
+            (void)splat3_table_from_image(c, in, off, sz, got, err, sizeof(err));
+            (void)splat3_abilities_from_image(c, in, off, sz, ab, 9000, err, sizeof(err));
+        }
+        free(c);
+        free(ab);
+        free(img);
+        free(raw);
+    }
 }
 
 /* The CRC-32 at the end of an Origami King save, as 8 lowercase hex digits. */

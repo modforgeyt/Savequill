@@ -408,30 +408,15 @@ static u8 *nso_segment(const u8 *nso, size_t n, const NsoSeg *s, char *err, size
     return d;
 }
 
-bool splat3_table_from_main(const u8 *nso, size_t n, u32 table[S3_TABLE_N], char *err, size_t errsz)
+/* Finds the key table's address (as a memory offset in main) from the code segment. */
+static bool find_table(const u8 *text, u32 text_mem_off, u32 text_size, u64 *addr, char *err, size_t errsz)
 {
-    if (!nso || n < 0x100 || memcmp(nso, "NSO0", 4) != 0) {
-        snprintf(err, errsz, "This isn't the game's main file (it should start with NSO0).");
-        return false;
-    }
-    u32 flags = le32(nso + 0xC);
-    NsoSeg seg[3];
-    for (int k = 0; k < 3; k++) {
-        seg[k].file_off = le32(nso + 0x10 + 0x10 * k);
-        seg[k].mem_off = le32(nso + 0x14 + 0x10 * k);
-        seg[k].size = le32(nso + 0x18 + 0x10 * k);
-        seg[k].csize = le32(nso + 0x60 + 4 * k);
-        seg[k].compressed = (flags >> k) & 1;
-    }
-    u8 *text = nso_segment(nso, n, &seg[0], err, errsz);
-    if (!text) return false;
-
     /* The code that picks the table entry: lsr wN, wN, #27 then ldr wT, [xB, wN, uxtw #2], with xB
      * set by adrp + add, a little after a sead::Random initialiser (movk wX, #0x6c07, lsl #16). */
     u64 found[8];
     int nfound = 0;
     bool too_many = false;
-    for (size_t a = 96; a + 8 <= seg[0].size; a += 4) {
+    for (size_t a = 96; a + 8 <= text_size; a += 4) {
         u32 lsr = le32(text + a);
         if ((lsr & 0xFFFFFC00u) != 0x531B7C00u || (lsr & 31) != ((lsr >> 5) & 31)) continue;
         u32 reg = lsr & 31, ldr = le32(text + a + 4);
@@ -445,7 +430,7 @@ bool splat3_table_from_main(const u8 *nso, size_t n, u32 table[S3_TABLE_N], char
         u64 lo = 0, page = 0;
         for (int k = 23; k >= 0; k--) {
             u32 w = le32(text + a - 96 + 4 * (size_t)k);
-            u64 pc = (u64)seg[0].mem_off + a - 96 + 4 * (u64)k;
+            u64 pc = (u64)text_mem_off + a - 96 + 4 * (u64)k;
             if (!have_lo && (w & 0xFFC00000u) == 0x91000000u && (w & 31) == base && ((w >> 5) & 31) == base) {
                 lo = (w >> 10) & 0xFFF;
                 have_lo = true;
@@ -458,25 +443,55 @@ bool splat3_table_from_main(const u8 *nso, size_t n, u32 table[S3_TABLE_N], char
             }
         }
         if (!have_page) continue;
-        u64 addr = page + lo;
+        u64 at = page + lo;
         bool seen = false;
-        for (int j = 0; j < nfound; j++) if (found[j] == addr) seen = true;
+        for (int j = 0; j < nfound; j++) if (found[j] == at) seen = true;
         if (!seen) {
-            if (nfound < 8) found[nfound++] = addr;
+            if (nfound < 8) found[nfound++] = at;
             else too_many = true;
         }
     }
     if (nfound != 1 || too_many) {
-        free(text);
-        snprintf(err, errsz, nfound == 0 ? "The key table wasn't found in this main file. It may be from a game "
+        snprintf(err, errsz, nfound == 0 ? "The key table wasn't found in the game's code. It may be from a game "
                                            "version this app doesn't know."
-                                         : "This main file has more than one place that looks like the key table.");
+                                         : "The game's code has more than one place that looks like the key table.");
         return false;
     }
+    *addr = found[0];
+    return true;
+}
 
-    int sk = -1;
+/* Which segment holds 4 * S3_TABLE_N bytes at addr, or -1. */
+static int table_segment(u64 addr, const u32 mem_off[3], const u32 size[3])
+{
     for (int k = 0; k < 3; k++)
-        if (found[0] >= seg[k].mem_off && found[0] + 4 * S3_TABLE_N <= (u64)seg[k].mem_off + seg[k].size) sk = k;
+        if (addr >= mem_off[k] && addr + 4 * S3_TABLE_N <= (u64)mem_off[k] + size[k]) return k;
+    return -1;
+}
+
+bool splat3_table_from_main(const u8 *nso, size_t n, u32 table[S3_TABLE_N], char *err, size_t errsz)
+{
+    if (!nso || n < 0x100 || memcmp(nso, "NSO0", 4) != 0) {
+        snprintf(err, errsz, "This isn't the game's main file (it should start with NSO0).");
+        return false;
+    }
+    u32 flags = le32(nso + 0xC);
+    NsoSeg seg[3];
+    u32 mo[3], sz[3];
+    for (int k = 0; k < 3; k++) {
+        seg[k].file_off = le32(nso + 0x10 + 0x10 * k);
+        seg[k].mem_off = le32(nso + 0x14 + 0x10 * k);
+        seg[k].size = le32(nso + 0x18 + 0x10 * k);
+        seg[k].csize = le32(nso + 0x60 + 4 * k);
+        seg[k].compressed = (flags >> k) & 1;
+        mo[k] = seg[k].mem_off;
+        sz[k] = seg[k].size;
+    }
+    u8 *text = nso_segment(nso, n, &seg[0], err, errsz);
+    if (!text) return false;
+    u64 addr;
+    if (!find_table(text, seg[0].mem_off, seg[0].size, &addr, err, errsz)) { free(text); return false; }
+    int sk = table_segment(addr, mo, sz);
     if (sk < 0) {
         free(text);
         snprintf(err, errsz, "The key table's address is outside the main file.");
@@ -488,15 +503,53 @@ bool splat3_table_from_main(const u8 *nso, size_t n, u32 table[S3_TABLE_N], char
     }
     u8 *d = sk == 0 ? text : nso_segment(nso, n, &seg[sk], err, errsz);
     if (!d) return false;
-    size_t off = (size_t)(found[0] - seg[sk].mem_off);
+    size_t off = (size_t)(addr - seg[sk].mem_off);
     for (int k = 0; k < S3_TABLE_N; k++) table[k] = le32(d + off + 4 * (size_t)k);
     free(d);
     return true;
 }
 
-bool splat3_abilities_from_main(const u8 *nso, size_t n, char *out, size_t outsz, char *err, size_t errsz)
+/* Checks that the segments lie inside the image and in order (code, read-only data, data). */
+static bool image_ok(size_t n, const u32 off[3], const u32 size[3], char *err, size_t errsz)
+{
+    for (int k = 0; k < 3; k++)
+        if (size[k] == 0 || off[k] > n || size[k] > n - off[k] || (k && off[k] < (u64)off[k - 1] + size[k - 1])) {
+            snprintf(err, errsz, "The game's memory couldn't be read in full.");
+            return false;
+        }
+    return true;
+}
+
+bool splat3_table_from_image(const u8 *img, size_t n, const u32 off[3], const u32 size[3], u32 table[S3_TABLE_N],
+                             char *err, size_t errsz)
+{
+    if (!img || !image_ok(n, off, size, err, errsz)) return false;
+    u64 addr;
+    if (!find_table(img + off[0], off[0], size[0], &addr, err, errsz)) return false;
+    int sk = table_segment(addr, off, size);
+    if (sk < 0) { snprintf(err, errsz, "The key table's address is outside the game's code."); return false; }
+    for (int k = 0; k < S3_TABLE_N; k++) table[k] = le32(img + (size_t)addr + 4 * (size_t)k);
+    return true;
+}
+
+/* Looks for the ability list in one segment. 1 found, 0 not there, -1 damaged (err set). */
+static int find_abilities(const u8 *d, size_t size, char *out, size_t outsz, char *err, size_t errsz)
 {
     static const char FIRST[] = "None = -1 , MainInk_Save = 0";
+    for (size_t i = 0; i + sizeof(FIRST) - 1 <= size; i++) {
+        if (d[i] != 'N' || memcmp(d + i, FIRST, sizeof(FIRST) - 1) != 0) continue;
+        size_t j = i;
+        while (j < size && d[j] && j - i < outsz - 1 && d[j] >= 0x20 && d[j] < 0x7F) j++;
+        if (j >= size || d[j] != 0) { snprintf(err, errsz, "The ability list in the game is cut short or too long."); return -1; }
+        memcpy(out, d + i, j - i);
+        out[j - i] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+bool splat3_abilities_from_main(const u8 *nso, size_t n, char *out, size_t outsz, char *err, size_t errsz)
+{
     if (!nso || n < 0x100 || memcmp(nso, "NSO0", 4) != 0 || outsz < 2) {
         snprintf(err, errsz, "This isn't the game's main file (it should start with NSO0).");
         return false;
@@ -507,22 +560,23 @@ bool splat3_abilities_from_main(const u8 *nso, size_t n, char *out, size_t outsz
                      le32(nso + 0x60 + 4 * k), (flags >> k) & 1 };
         u8 *d = nso_segment(nso, n, &s, err, errsz);
         if (!d) return false;
-        for (size_t i = 0; i + sizeof(FIRST) - 1 <= s.size; i++) {
-            if (d[i] != 'N' || memcmp(d + i, FIRST, sizeof(FIRST) - 1) != 0) continue;
-            size_t j = i;
-            while (j < s.size && d[j] && j - i < outsz - 1 && d[j] >= 0x20 && d[j] < 0x7F) j++;
-            bool ok = j < s.size && d[j] == 0;
-            if (ok) {
-                memcpy(out, d + i, j - i);
-                out[j - i] = 0;
-            }
-            free(d);
-            if (!ok) { snprintf(err, errsz, "The ability list in main is cut short or too long."); return false; }
-            return true;
-        }
+        int r = find_abilities(d, s.size, out, outsz, err, errsz);
         free(d);
+        if (r) return r > 0;
     }
     snprintf(err, errsz, "The ability list wasn't found in this main file.");
+    return false;
+}
+
+bool splat3_abilities_from_image(const u8 *img, size_t n, const u32 off[3], const u32 size[3], char *out, size_t outsz,
+                                 char *err, size_t errsz)
+{
+    if (!img || outsz < 2 || !image_ok(n, off, size, err, errsz)) return false;
+    for (int k = 1; k < 3; k++) {
+        int r = find_abilities(img + off[k], size[k], out, outsz, err, errsz);
+        if (r) return r > 0;
+    }
+    snprintf(err, errsz, "The ability list wasn't found in the game's memory.");
     return false;
 }
 

@@ -358,6 +358,7 @@ static const struct { GameKind k; const char *file; const GameMod *m; } GAME_FIL
 
 static void action_collect_in(const SaveEntry *e, GameKind kind)
 {
+    if (kind == GAME_SPLATOON3 && collect_splat3_running()) return;   /* the save is locked while the game runs */
     if (plat_mount_save(e, false) != 0) {
         ui_message("Can't open this save", "%s\n\nIf the game is running, close it first (Home button, then X).", fs_error());
         return;

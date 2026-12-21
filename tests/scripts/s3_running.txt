@@ -1,0 +1,27 @@
+# Splatoon 3 running (S3_FROM_GAME=running): the key is read from the game's memory, then, with the game
+# closed, the save opens with it.
+wait 2
+press DOWN
+press A
+wait 1
+press A
+wait 2
+shot r1_s3_key_read
+press A
+wait 1
+press A
+wait 2
+shot r2_s3_key_found
+press A
+wait 1
+shot r3_s3_before_edit
+press A
+wait 1
+press A
+wait 1
+shot r4_s3_groups
+press B
+wait 1
+press B
+wait 1
+quit
