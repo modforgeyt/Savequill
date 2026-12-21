@@ -12,7 +12,7 @@ Files here:
 | Title | Savequill |
 | Author | Modforge |
 | Category | tool (the same as JKSV and Checkpoint) |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | License | GPLv3 (from the project's LICENSE file) |
 | Short description | Edit and back up your game saves |
 | Installs to | /switch/savequill/savequill.nro |
@@ -22,7 +22,7 @@ The long description and changelog are in `pkgbuild.json`.
 
 ## Before it can be submitted
 
-1. Done: the source is on https://github.com/modforgeyt/Savequill, with a release tagged `v1.0.0` that has `savequill.nro` attached. The app is built for that repo, so its update check and Apps list read from it.
+1. Done: the source is on https://github.com/modforgeyt/Savequill, with releases tagged `v1.0.0` and `v1.0.1` that have `savequill.nro` attached. The app is built for that repo, so its update check and Apps list read from it.
 2. Fork fortheusers/switch-hbas-repo, add `packages/savequill/` with `pkgbuild.json` and the PNG files here, and open a pull request.
 
 Step 2 is public, so it hasn't been done.

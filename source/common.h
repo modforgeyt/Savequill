@@ -15,5 +15,5 @@ typedef int64_t s64;
 #include <stddef.h>
 
 #define APP_NAME    "Savequill"
-#define APP_VERSION "1.0.0"
+#define APP_VERSION "1.0.1"
 #define APP_CREDIT  "Made by Modforge."

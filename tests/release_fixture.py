@@ -12,11 +12,11 @@ data = nro("9.9.0" if mode == "wrongver" else ver, b"update")
 with open(os.path.join(net, "gh", "savequill.nro"), "wb") as f:
     f.write(data)
 asset = {"name": "savequill.nro", "size": len(data), "state": "uploaded",
-         "browser_download_url": "https://github.com/tester/savequill/releases/download/v%s/savequill.nro" % ver}
+         "browser_download_url": "https://github.com/tester/Savequill/releases/download/v%s/savequill.nro" % ver}
 if mode != "nodigest":
     asset["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
 notes = {"name": "notes.txt", "size": 3, "digest": "sha256:" + "00" * 32,
-         "browser_download_url": "https://github.com/tester/savequill/releases/download/v%s/notes.txt" % ver}
+         "browser_download_url": "https://github.com/tester/Savequill/releases/download/v%s/notes.txt" % ver}
 with open(os.path.join(net, "release.json"), "w") as f:
     json.dump({"tag_name": "v" + ver, "name": "Savequill " + ver, "draft": False, "prerelease": False,
                "body": "Fixes and \"quotes\" \u00e9", "assets": [notes, asset]}, f)

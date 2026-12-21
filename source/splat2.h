@@ -22,7 +22,7 @@ int splat2_encode(u8 *plain, size_t plain_size, const u8 rnd[32], u8 **out, size
 int splat2_encode_checked(u8 *plain, size_t plain_size, const u8 rnd[32], u8 **out, size_t *out_size);
 void splat2_fix_crc(u8 *plain, size_t plain_size);
 
-enum { S2_MAIN, S2_CHUNKS, S2_GROUPS };
+enum { S2_MAIN, S2_CHUNKS, S2_TICKETS, S2_GROUPS };
 /* Named fields need the last save version. */
 bool splat2_editable(const u8 *plain, size_t plain_size);
 const char *splat2_group_name(int g);

@@ -1,19 +1,28 @@
 """Made-up saves in the real layouts, for the tests. Values are invented; no real save is copied."""
 import os, struct, zlib
 
-def splat2(money=123456, snails=42, level0=29, chunks=((1, 5), (7, 12), (13, 999))):
-    """An encrypted, signed version 8 Splatoon 2 save.dat (uses splat2_ref.py and `cryptography`)."""
-    import splat2_ref
-    here = os.path.dirname(os.path.abspath(__file__))
-    tabs = splat2_ref.load_tabs(os.path.join(here, '..', 'source', 'splat2.c'))
+def splat2_plain(money=123456, snails=42, level0=29, chunks=((1, 5), (7, 12), (13, 999)),
+                 tickets=((0, -1, 5), (4, 3, 2), (6, -1, 99))):
+    """The decoded body of a version 8 Splatoon 2 save. Empty chunk and ticket slots are
+    { -1, 0 } and { -1, -1, 0 }, as in a real save from NX_Saves."""
     p = bytearray(0x10 + 0x88D50)
     struct.pack_into('<I', p, 0, 8)
     struct.pack_into('<I', p, 0x25788, money)
     struct.pack_into('<I', p, 0x2578C, snails)
     struct.pack_into('<I', p, 0x2B220, level0)
-    for i, (cid, amt) in enumerate(chunks):
-        struct.pack_into('<II', p, 0x25048 + 8 * i, cid, amt)
-    return splat2_ref.encode(bytes(p), bytes(range(32)), tabs)
+    for i in range(0x40):
+        cid, amt = chunks[i] if i < len(chunks) else (-1, 0)
+        struct.pack_into('<iI', p, 0x25048 + 8 * i, cid, amt)
+        t = tickets[i] if i < len(tickets) else (-1, -1, 0)
+        struct.pack_into('<iiI', p, 0x25248 + 12 * i, *t)
+    return bytes(p)
+
+def splat2(**kw):
+    """An encrypted, signed version 8 Splatoon 2 save.dat (uses splat2_ref.py and `cryptography`)."""
+    import splat2_ref
+    here = os.path.dirname(os.path.abspath(__file__))
+    tabs = splat2_ref.load_tabs(os.path.join(here, '..', 'source', 'splat2.c'))
+    return splat2_ref.encode(splat2_plain(**kw), bytes(range(32)), tabs)
 
 def miitopia(size=0x125000):
     b = bytearray((i * 7) & 0xFF for i in range(size))

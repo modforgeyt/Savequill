@@ -219,9 +219,9 @@ int plat_http_get(const char *url, const char *const *headers, FILE *out, u64 ma
     else snprintf(dir, sizeof(dir), "%s/net", s_root);
     const char *tree = "https://api.github.com/repos/Viren070/NX_Saves/git/trees/main?recursive=1";
     const char *raw = "https://raw.githubusercontent.com/Viren070/NX_Saves/main/";
-    const char *apps = "https://raw.githubusercontent.com/tester/savequill/main/apps.json";
+    const char *apps = "https://raw.githubusercontent.com/tester/Savequill/main/apps.json";
     const char *gh = "https://github.com/tester/";
-    if (!strcmp(url, "https://api.github.com/repos/tester/savequill/releases/latest")) {
+    if (!strcmp(url, "https://api.github.com/repos/tester/Savequill/releases/latest")) {
         snprintf(path, sizeof(path), "%s/release.json", dir);
     } else if (!strcmp(url, apps)) {
         if (mode && !strcmp(mode, "noapps")) { r->status = 404; return -1; }

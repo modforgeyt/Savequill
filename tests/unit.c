@@ -642,7 +642,43 @@ static void test_splat2_codec(const char *root)
     CHECK(set_field(&MOD_SPLAT2, plain, pn, 0, "0x25788", 9999999) > 0);
     CHECK(set_field(&MOD_SPLAT2, plain, pn, 0, "0x25788", 10000000) == 0); /* over the limit */
     CHECK(set_field(&MOD_SPLAT2, plain, pn, 0, "0x2B220", 99) > 0 && le32(plain + 0x2B220) == 98);
-    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "0x2504C", 999) > 0);
+    /* ability chunks: every ability by name; owned ones stay at 1 or more, new ones go in the first free slot */
+    CHECK(count_fields(&MOD_SPLAT2, plain, pn, 1) == 14);
+    CHECK(get_field(&MOD_SPLAT2, plain, pn, 1, "chunk:1") == 5 && get_field(&MOD_SPLAT2, plain, pn, 1, "chunk:0") == 0);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:1", 999) > 0 && le32(plain + 0x2504C) == 999);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:1", 0) == 0);      /* a chunk you have can't be emptied */
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:13", 1000) == 0);  /* over the limit */
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:4", 30) > 0 && le32(plain + 0x25048 + 24) == 4 && le32(plain + 0x25048 + 28) == 30);
+    CHECK(get_field(&MOD_SPLAT2, plain, pn, 1, "chunk:4") == 30);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:0", 0) == 0);      /* 0 for one you don't have adds nothing */
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:14", 5) == 0 && set_field(&MOD_SPLAT2, plain, pn, 1, "chunk:-1", 5) == 0);
+    {   /* Max all fills all 14, in slots without gaps */
+        Field *cf = NULL;
+        int cn = MOD_SPLAT2.fields(plain, pn, 1, &cf);
+        for (int i = 0; i < cn; i++) { cf[i].value = cf[i].max; cf[i].changed = true; }
+        MOD_SPLAT2.apply(plain, pn, 1, cf, cn);
+        free(cf);
+        int filled = 0;
+        for (int i = 0; i < 0x40; i++) if (le32(plain + 0x25048 + 8 * i + 4)) filled = i + 1;
+        CHECK(filled == 14);
+        for (int a = 0; a < 14; a++) {
+            char cid[24];
+            snprintf(cid, sizeof(cid), "chunk:%d", a);
+            CHECK(get_field(&MOD_SPLAT2, plain, pn, 1, cid) == 999);
+        }
+        CHECK(le32(plain + 0x25048 + 8 * 14) == 0xFFFFFFFFu && le32(plain + 0x25048 + 8 * 14 + 4) == 0);
+    }
+    /* food and drink tickets: 6 foods and 14 drinks, up to 99 */
+    CHECK(count_fields(&MOD_SPLAT2, plain, pn, 2) == 20);
+    CHECK(get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:0:-1") == 5 && get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:3") == 2);
+    CHECK(get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:6:-1") == 99 && get_field(&MOD_SPLAT2, plain, pn, 2, "ticket:1:-1") == 0);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:3", 99) > 0 && le32(plain + 0x25248 + 12 + 8) == 99);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:3", 100) == 0 && set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:0:-1", 0) == 0);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:1:-1", 7) > 0 && le32(plain + 0x25248 + 36) == 1 &&
+          le32(plain + 0x25248 + 40) == 0xFFFFFFFFu && le32(plain + 0x25248 + 44) == 7);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:13", 3) > 0 && le32(plain + 0x25248 + 48) == 4 && le32(plain + 0x25248 + 52) == 13);
+    CHECK(set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:7:-1", 3) == 0 && set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:4:-1", 3) == 0 &&
+          set_field(&MOD_SPLAT2, plain, pn, 2, "ticket:0:2", 3) == 0);   /* not a real kind of ticket */
     u8 rnd[32];
     CHECK(plat_random(rnd, 32));
     CHECK(splat2_encode_checked(plain, pn, rnd, &again, &n2) == S2_OK && n2 == n);
@@ -3759,7 +3795,7 @@ static u8 *fake_nro(const char *version, size_t *n)
 static void test_catalog(const char *root)
 {
     CHECK(catalog_ready());
-    CHECK(!strcmp(CATALOG_URL, "https://raw.githubusercontent.com/tester/savequill/main/apps.json"));
+    CHECK(!strcmp(CATALOG_URL, "https://raw.githubusercontent.com/tester/Savequill/main/apps.json"));
     size_t nn = 0;
     u8 *nro = fake_nro("0.20.0", &nn);
     CHECK(nro != NULL);
@@ -4996,7 +5032,7 @@ static void test_new(const char *root)
         char why[300];
 #define REL(tag, extra, assets) snprintf(j, sizeof(j), "{\"tag_name\":\"%s\",%s\"assets\":[%s],\"body\":\"Notes \\u00e9\"}", tag, extra, assets)
 #define ASSET(name, url, size, dig) "{\"name\":\"" name "\",\"size\":" size ",\"browser_download_url\":\"" url "\"" dig "}"
-#define URL120 "https://github.com/tester/savequill/releases/download/v1.2.0/savequill.nro"
+#define URL120 "https://github.com/tester/Savequill/releases/download/v1.2.0/savequill.nro"
         char good[600];
         snprintf(good, sizeof(good), ASSET("savequill.nro", URL120, "12345", ",\"digest\":\"sha256:%s\""), sha);
         REL("v1.2.0", "\"draft\":false,\"prerelease\":false,", good);
@@ -5004,7 +5040,7 @@ static void test_new(const char *root)
         CHECK(!strcmp(a.version, "1.2.0") && !strcmp(a.id, "savequill") && a.size == 12345 && a.sha256[0] == 0x00 &&
               a.sha256[1] == 0x11 && a.sha256[31] == 0xff && !strcmp(a.url, URL120));
         char two[1300];
-        snprintf(two, sizeof(two), ASSET("notes.txt", "https://github.com/tester/savequill/releases/download/v1.2.0/notes.txt", "3", "") ",%s", good);
+        snprintf(two, sizeof(two), ASSET("notes.txt", "https://github.com/tester/Savequill/releases/download/v1.2.0/notes.txt", "3", "") ",%s", good);
         REL("v1.2.0", "", two);
         CHECK(catalog_parse_release((u8 *)j, strlen(j), &a, why, sizeof(why)) && a.size == 12345);
         snprintf(two, sizeof(two), "%s,%s", good, good);
@@ -5019,10 +5055,10 @@ static void test_new(const char *root)
         const char *bad_urls[] = {
             "https://github.com/someone/savequill/releases/download/v1.2.0/savequill.nro",
             "https://github.com/tester/other/releases/download/v1.2.0/savequill.nro",
-            "https://github.com/tester/savequill/releases/download/v1.1.0/savequill.nro",
-            "http://github.com/tester/savequill/releases/download/v1.2.0/savequill.nro",
+            "https://github.com/tester/Savequill/releases/download/v1.1.0/savequill.nro",
+            "http://github.com/tester/Savequill/releases/download/v1.2.0/savequill.nro",
             "https://evil.example/tester/savequill/releases/download/v1.2.0/savequill.nro",
-            "https://github.com/tester/savequill/releases/download/v1.2.0/savequill.nro?x=1",
+            "https://github.com/tester/Savequill/releases/download/v1.2.0/savequill.nro?x=1",
         };
         for (size_t i = 0; i < sizeof(bad_urls) / sizeof(*bad_urls); i++) {
             char as[700];

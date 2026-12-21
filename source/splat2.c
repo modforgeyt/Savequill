@@ -375,26 +375,49 @@ int splat2_encode_checked(u8 *plain, size_t plain_size, const u8 rnd[32], u8 **o
  * ranks change who you're matched with online, and wrong gear or weapon IDs can reset the save. */
 #define OFF_MONEY  0x25788
 #define OFF_SNAILS 0x2578C
-#define OFF_CHUNKS 0x25048 /* 0x40 entries of { u32 id, u32 amount } */
+#define OFF_CHUNKS 0x25048 /* 0x40 entries of { s32 ability id, u32 amount }; empty: { -1, 0 } */
 #define NCHUNKS    0x40
+#define OFF_TICKETS 0x25248 /* 0x40 entries of { s32 type, s32 ability id or -1, u32 amount }; empty: { -1, -1, 0 } */
+#define NTICKETS   0x40
 #define OFF_LEVEL  0x2B220 /* stored as level - 1 */
 
 #define MAX_MONEY  9999999
 #define MAX_SNAILS 999
 #define MAX_LEVEL  99
 #define MAX_CHUNK  999
+#define MAX_TICKET 99
+
+/* The 14 abilities that can be sub abilities (the only ones with chunks and drinks), in the game's
+ * internal order: the save's ids 0 to 13. Splatoon 3 keeps this order. Main Power Up took 13's place
+ * (Cold-Blooded) in game update 4.3.0, before save version 8. */
+#define NABIL 14
+static const char *const ABIL[NABIL] = {
+    "Ink Saver (Main)", "Ink Saver (Sub)", "Ink Recovery Up", "Run Speed Up", "Swim Speed Up",
+    "Special Charge Up", "Special Saver", "Special Power Up", "Quick Respawn", "Quick Super Jump",
+    "Sub Power Up", "Ink Resistance Up", "Bomb Defense Up DX", "Main Power Up",
+};
+/* Food tickets by type (wiki.oatmealdome.me/Save); 4 is a drink, which also names an ability. */
+#define TICKET_DRINK 4
+static const struct { s32 type; const char *name; } FOOD[] = {
+    { 0, "Food ticket: +50% Exp" }, { 1, "Food ticket: +100% Exp" }, { 5, "Food ticket: +150% Exp" },
+    { 2, "Food ticket: +50% Cash" }, { 3, "Food ticket: +100% Cash" }, { 6, "Food ticket: +150% Cash" },
+};
+#define NFOOD ((int)(sizeof(FOOD) / sizeof(FOOD[0])))
 
 bool splat2_editable(const u8 *plain, size_t plain_size)
 {
     return plain && plain_size == S2_HEADER + (size_t)BODY_SIZE[S2_EDIT_VERSION] && rd32(plain) == S2_EDIT_VERSION;
 }
 
-const char *splat2_group_name(int g) { return g == S2_MAIN ? "Money, snails and level" : g == S2_CHUNKS ? "Ability chunks" : "?"; }
+const char *splat2_group_name(int g)
+{
+    return g == S2_MAIN ? "Money, snails and level" : g == S2_CHUNKS ? "Ability chunks" : g == S2_TICKETS ? "Food and drink tickets" : "?";
+}
 
-static void set_int(Field *f, const char *label, u32 off, s64 value, s64 min, s64 max)
+static void set_int(Field *f, const char *label, const char *id, s64 value, s64 min, s64 max)
 {
     snprintf(f->label, sizeof(f->label), "%s", label);
-    snprintf(f->id, sizeof(f->id), "0x%X", (unsigned)off);
+    snprintf(f->id, sizeof(f->id), "%s", id);
     f->kind = FIELD_INT;
     f->value = value;
     f->min = min;
@@ -402,28 +425,93 @@ static void set_int(Field *f, const char *label, u32 off, s64 value, s64 min, s6
     f->bulk = true;
 }
 
+static s32 rds32(const u8 *p) { return (s32)rd32(p); }
+
+/* Slot index of the chunk entry for ability id, or -1. */
+static int chunk_slot(const u8 *plain, s32 id)
+{
+    for (int i = 0; i < NCHUNKS; i++) {
+        const u8 *e = plain + OFF_CHUNKS + 8 * i;
+        if (rds32(e) == id && rd32(e + 4) > 0) return i;
+    }
+    return -1;
+}
+
+static bool chunk_empty(const u8 *plain, int i) { return rds32(plain + OFF_CHUNKS + 8 * i) == -1 && rd32(plain + OFF_CHUNKS + 8 * i + 4) == 0; }
+
+static int ticket_slot(const u8 *plain, s32 type, s32 abil)
+{
+    for (int i = 0; i < NTICKETS; i++) {
+        const u8 *e = plain + OFF_TICKETS + 12 * i;
+        if (rds32(e) == type && rds32(e + 4) == abil && rd32(e + 8) > 0) return i;
+    }
+    return -1;
+}
+
+static bool ticket_empty(const u8 *plain, int i)
+{
+    const u8 *e = plain + OFF_TICKETS + 12 * i;
+    return rds32(e) == -1 && rds32(e + 4) == -1 && rd32(e + 8) == 0;
+}
+
+/* The first empty slot that only empty slots follow, so the list stays without gaps. -1 if none. */
+static int first_free(const u8 *plain, int n, bool (*empty)(const u8 *, int))
+{
+    int i = n;
+    while (i > 0 && empty(plain, i - 1)) i--;
+    return i < n ? i : -1;
+}
+
 int splat2_fields(const u8 *plain, size_t size, int g, Field **out)
 {
     *out = NULL;
     if (!splat2_editable(plain, size)) return 0;
-    Field *f = calloc(NCHUNKS, sizeof(*f));
+    Field *f = calloc(NCHUNKS + NTICKETS + NABIL + NFOOD, sizeof(*f));
     if (!f) return -1;
     int n = 0;
+    char id[32], label[96];
     if (g == S2_MAIN) {
-        set_int(&f[n++], "Money", OFF_MONEY, rd32(plain + OFF_MONEY), 0, MAX_MONEY);
-        set_int(&f[n++], "Super Sea Snails", OFF_SNAILS, rd32(plain + OFF_SNAILS), 0, MAX_SNAILS);
+        snprintf(id, sizeof(id), "0x%X", (unsigned)OFF_MONEY);
+        set_int(&f[n++], "Money", id, rd32(plain + OFF_MONEY), 0, MAX_MONEY);
+        snprintf(id, sizeof(id), "0x%X", (unsigned)OFF_SNAILS);
+        set_int(&f[n++], "Super Sea Snails", id, rd32(plain + OFF_SNAILS), 0, MAX_SNAILS);
         u32 lv = rd32(plain + OFF_LEVEL);
-        if (lv < MAX_LEVEL) set_int(&f[n++], "Level", OFF_LEVEL, (s64)lv + 1, 1, MAX_LEVEL);
+        snprintf(id, sizeof(id), "0x%X", (unsigned)OFF_LEVEL);
+        if (lv < MAX_LEVEL) set_int(&f[n++], "Level", id, (s64)lv + 1, 1, MAX_LEVEL);
     } else if (g == S2_CHUNKS) {
-        /* Only slots you already have. Amounts stay 1 or more so no slot is added or emptied. */
+        /* Every ability. One you have can't go below 1 (its slot stays); one you don't have can be added. */
+        for (int a = 0; a < NABIL; a++) {
+            int sl = chunk_slot(plain, a);
+            u32 amt = sl >= 0 ? rd32(plain + OFF_CHUNKS + 8 * sl + 4) : 0;
+            if (amt > MAX_CHUNK) continue;   /* not a value the game makes: leave it alone */
+            snprintf(id, sizeof(id), "chunk:%d", a);
+            set_int(&f[n++], ABIL[a], id, amt, sl >= 0 ? 1 : 0, MAX_CHUNK);
+        }
+        /* Any other id in the list (not expected): shown by number, amount only. */
         for (int i = 0; i < NCHUNKS; i++) {
             const u8 *e = plain + OFF_CHUNKS + 8 * i;
-            u32 id = rd32(e), amt = rd32(e + 4);
-            if (amt == 0 || amt > MAX_CHUNK) continue;
-            char label[64];
-            snprintf(label, sizeof(label), "Chunk type %u", (unsigned)id);
-            set_int(&f[n], label, OFF_CHUNKS + 8 * (u32)i + 4, amt, 1, MAX_CHUNK);
-            n++;
+            s32 cid = rds32(e);
+            u32 amt = rd32(e + 4);
+            if ((cid >= 0 && cid < NABIL) || amt == 0 || amt > MAX_CHUNK) continue;
+            snprintf(label, sizeof(label), "Chunk type %d", (int)cid);
+            snprintf(id, sizeof(id), "slot:%d", i);
+            set_int(&f[n++], label, id, amt, 1, MAX_CHUNK);
+        }
+    } else if (g == S2_TICKETS) {
+        for (int k = 0; k < NFOOD; k++) {
+            int sl = ticket_slot(plain, FOOD[k].type, -1);
+            u32 amt = sl >= 0 ? rd32(plain + OFF_TICKETS + 12 * sl + 8) : 0;
+            if (amt > MAX_TICKET) continue;
+            snprintf(id, sizeof(id), "ticket:%d:-1", (int)FOOD[k].type);
+            set_int(&f[n++], FOOD[k].name, id, amt, sl >= 0 ? 1 : 0, MAX_TICKET);
+        }
+        for (int a = 0; a < NABIL; a++) {
+            int sl = ticket_slot(plain, TICKET_DRINK, a);
+            u32 amt = sl >= 0 ? rd32(plain + OFF_TICKETS + 12 * sl + 8) : 0;
+            if (amt > MAX_TICKET) continue;
+            snprintf(label, sizeof(label), "Drink ticket: %s", ABIL[a]);
+            snprintf(id, sizeof(id), "ticket:%d:%d", TICKET_DRINK, a);
+            set_int(&f[n++], label, id, amt, sl >= 0 ? 1 : 0, MAX_TICKET);
         }
     }
     if (!n) { free(f); return 0; }
@@ -436,10 +524,49 @@ void splat2_apply(u8 *plain, size_t size, int g, const Field *f, int n)
     if (!splat2_editable(plain, size)) return;
     for (int i = 0; i < n; i++) {
         if (!f[i].changed || f[i].value < f[i].min || f[i].value > f[i].max) continue;
-        u32 off = (u32)strtoul(f[i].id, NULL, 16);
-        bool ok = g == S2_MAIN ? (off == OFF_MONEY || off == OFF_SNAILS || off == OFF_LEVEL)
-                               : (off >= OFF_CHUNKS + 4 && off < OFF_CHUNKS + 8 * NCHUNKS && (off - OFF_CHUNKS) % 8 == 4);
-        if (!ok) continue;
-        wr32(plain + off, off == OFF_LEVEL ? (u32)(f[i].value - 1) : (u32)f[i].value);
+        const char *id = f[i].id;
+        if (g == S2_MAIN) {
+            u32 off = (u32)strtoul(id, NULL, 16);
+            if (off != OFF_MONEY && off != OFF_SNAILS && off != OFF_LEVEL) continue;
+            if (off == OFF_MONEY && f[i].value > MAX_MONEY) continue;
+            if (off == OFF_SNAILS && f[i].value > MAX_SNAILS) continue;
+            if (off == OFF_LEVEL && (f[i].value < 1 || f[i].value > MAX_LEVEL)) continue;
+            wr32(plain + off, off == OFF_LEVEL ? (u32)(f[i].value - 1) : (u32)f[i].value);
+        } else if (g == S2_CHUNKS) {
+            int a = -1, slot = -1;
+            char tail;
+            u32 v = (u32)f[i].value;
+            if (v > MAX_CHUNK) continue;
+            if (sscanf(id, "chunk:%d%c", &a, &tail) == 1 && a >= 0 && a < NABIL) {
+                int sl = chunk_slot(plain, a);
+                if (sl >= 0) {
+                    if (v >= 1) wr32(plain + OFF_CHUNKS + 8 * sl + 4, v);   /* a slot you have is never emptied */
+                } else if (v >= 1 && (sl = first_free(plain, NCHUNKS, chunk_empty)) >= 0) {
+                    wr32(plain + OFF_CHUNKS + 8 * sl, (u32)a);
+                    wr32(plain + OFF_CHUNKS + 8 * sl + 4, v);
+                }
+            } else if (sscanf(id, "slot:%d%c", &slot, &tail) == 1 && slot >= 0 && slot < NCHUNKS && v >= 1) {
+                const u8 *e = plain + OFF_CHUNKS + 8 * slot;
+                if (rd32(e + 4) > 0 && !(rds32(e) >= 0 && rds32(e) < NABIL)) wr32(plain + OFF_CHUNKS + 8 * slot + 4, v);
+            }
+        } else if (g == S2_TICKETS) {
+            int type = 0, a = 0;
+            char tail;
+            u32 v = (u32)f[i].value;
+            if (v > MAX_TICKET || sscanf(id, "ticket:%d:%d%c", &type, &a, &tail) != 2) continue;
+            bool ok = type == TICKET_DRINK ? a >= 0 && a < NABIL : a == -1;
+            for (int k = 0; ok && type != TICKET_DRINK && k < NFOOD; k++) if (FOOD[k].type == type) goto known;
+            if (type != TICKET_DRINK) ok = false;
+        known:
+            if (!ok) continue;
+            int sl = ticket_slot(plain, type, a);
+            if (sl >= 0) {
+                if (v >= 1) wr32(plain + OFF_TICKETS + 12 * sl + 8, v);
+            } else if (v >= 1 && (sl = first_free(plain, NTICKETS, ticket_empty)) >= 0) {
+                wr32(plain + OFF_TICKETS + 12 * sl, (u32)type);
+                wr32(plain + OFF_TICKETS + 12 * sl + 4, (u32)a);
+                wr32(plain + OFF_TICKETS + 12 * sl + 8, v);
+            }
+        }
     }
 }

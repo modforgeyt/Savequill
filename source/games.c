@@ -22,7 +22,7 @@ static bool s2_check(const u8 *b, size_t size, char *err, size_t errsz)
     return false;
 }
 
-static const char *const S2_GROUP_NAMES[S2_GROUPS] = { "Money, snails and level", "Ability chunks" };
+static const char *const S2_GROUP_NAMES[S2_GROUPS] = { "Money, snails and level", "Ability chunks", "Food and drink tickets" };
 
 const GameMod MOD_SPLAT2 = {
     "Splatoon 2", S2_GROUPS, S2_GROUP_NAMES, s2_check, splat2_fields, splat2_apply, "Max all",

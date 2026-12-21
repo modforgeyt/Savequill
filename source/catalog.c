@@ -185,7 +185,7 @@ bool catalog_parse_release(const u8 *b, size_t n, CatApp *out, char *why, size_t
         snprintf(why, whysz, "The newest release is a test version.");
         return false;
     }
-    snprintf(out->id, sizeof(out->id), "%s", CATALOG_REPO);
+    snprintf(out->id, sizeof(out->id), "%s", RELEASE_APP_ID);   /* the app's own folder name, whatever the repo is called */
     snprintf(out->name, sizeof(out->name), "%s", APP_NAME);
     if (strlen(tag) >= sizeof(out->version)) { snprintf(why, whysz, "The release's version name is too long."); return false; }
     {

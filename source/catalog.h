@@ -17,6 +17,7 @@
 #define RELEASE_URL "https://api.github.com/repos/" CATALOG_OWNER "/" CATALOG_REPO "/releases/latest"
 #define RELEASE_DL_PREFIX CATALOG_DL_PREFIX CATALOG_REPO "/releases/download/"
 #define RELEASE_ASSET "savequill.nro"
+#define RELEASE_APP_ID "savequill"     /* sdmc:/switch/savequill/savequill.nro */
 #define RELEASE_MAX_BYTES (256 * 1024)
 
 #define CATALOG_MAX_BYTES (64 * 1024)
