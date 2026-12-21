@@ -352,7 +352,7 @@ The source and releases are at https://github.com/modforgeyt/Savequill. **Check 
 
 `id` is the folder and file name (`sd:/switch/<id>/<id>.nro`): lower-case letters, digits, `-` and `_`. Entries that break a rule (another account, a non-release or non-`.nro` address, `%`, `..`, a bad hash, a size over 48 MB, a repeated id) are left out.
 
-A ready-made `savequill.nro` is attached to each release on GitHub. It was built with libnx 4.12.0, SDL2 2.28.5, zstd, curl 7.69.1 (using the console's own TLS) and zlib 1.3.1 from devkitPro's official `devkitpro/devkita64` Docker image, with no compiler warnings. SHA-256: `d1157c2a6afef5a57b81aa7c9f13805786ac45b724938316810b2e78e6aaaa4b`.
+A ready-made `savequill.nro` is attached to each release on GitHub. It was built with libnx 4.12.0, SDL2 2.28.5, zstd, curl 7.69.1 (using the console's own TLS) and zlib 1.3.1 from devkitPro's official `devkitpro/devkita64` Docker image, with no compiler warnings. SHA-256: `8e9e7604b822cd5c758398fd62ace389df39fc6adabbde9d4357a4926c8e7f62`.
 
 ## Version history
 
@@ -360,7 +360,7 @@ A ready-made `savequill.nro` is attached to each release on GitHub. It was built
 
 | Version | What changed | `.nro` SHA-256 |
 |---|---|---|
-| 1.0.0 | First public release. | d1157c2a6afef5a57b81aa7c9f13805786ac45b724938316810b2e78e6aaaa4b |
+| 1.0.0 | First public release. | 8e9e7604b822cd5c758398fd62ace389df39fc6adabbde9d4357a4926c8e7f62 |
 
 Before that, the app went through test builds that were never released. Their numbers were reset to 1.0.0 for the release, so they're listed here only so you can check a copy you kept (where only the start and end of a hash were recorded, that's what's shown). Only the newest `.nro` is included.
 
