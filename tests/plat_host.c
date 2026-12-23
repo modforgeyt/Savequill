@@ -17,7 +17,6 @@ static char s_root[512];       /* HOST_ROOT */
 static char s_app[600], s_app_old[600];
 static bool s_keep_old;
 int host_game_opens;   /* for tests: game-file opens and closes must pair up */
-int host_code_opens;   /* the same for program files */
 static char s_save_root[700];
 static bool s_mounted, s_mount_ro;
 static void *s_font;
@@ -353,6 +352,13 @@ bool plat_current_user(u64 uid[2])
     return true;
 }
 
+static char s_sd_root[720];
+const char *plat_sd_root(void)
+{
+    snprintf(s_sd_root, sizeof(s_sd_root), "%s/", s_root);
+    return s_sd_root;
+}
+
 static char s_switch_dir[720];
 const char *plat_switch_dir(void)
 {
@@ -396,7 +402,7 @@ bool plat_init(void)
 
 void plat_exit(void)
 {
-    if (s_log) { fprintf(s_log, "commits %d\nframes_left %d\ngame_opens %d\ncode_opens %d\n", host_commits, s_nframes - s_pos, host_game_opens, host_code_opens); fclose(s_log); }
+    if (s_log) { fprintf(s_log, "commits %d\nframes_left %d\ngame_opens %d\n", host_commits, s_nframes - s_pos, host_game_opens); fclose(s_log); }
     free(s_font);
     free(s_frames);
 }
@@ -499,8 +505,7 @@ const char *plat_app_dir(void) { return s_keep_old ? s_app_old : s_app; }
 const char *plat_app_dir_old(void) { return s_app_old; }
 void plat_app_dir_keep_old(bool keep) { s_keep_old = keep; }
 
-/* The PC build reads a game's files from HOST_ROOT/romfs/<TITLEID>/, and its program files from
- * HOST_ROOT/exefs/<TITLEID>/. */
+/* The PC build reads a game's files from HOST_ROOT/romfs/<TITLEID>/. */
 static int s_game_refs;
 static u64 s_game_app;
 bool plat_game_data_open(u64 app_id, char *root, size_t rootsz)
@@ -523,24 +528,6 @@ void plat_game_data_close(void)
     if (s_game_refs > 0) { s_game_refs--; host_game_opens--; }
 }
 
-static bool s_code_open;
-bool plat_game_code_open(u64 app_id, char *root, size_t rootsz)
-{
-    plat_game_code_close();
-    if (!app_id || (app_id & 0xFFF) || !root) return false;
-    int n = snprintf(root, rootsz, "%s/exefs/%016llX/", s_root, (unsigned long long)app_id);
-    struct stat st;
-    if (n < 0 || (size_t)n >= rootsz || stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) { if (rootsz) root[0] = '\0'; return false; }
-    s_code_open = true;
-    host_code_opens++;
-    return true;
-}
-void plat_game_code_close(void)
-{
-    if (s_code_open) host_code_opens--;
-    s_code_open = false;
-}
-
 const char *plat_game_last_error(void) { return getenv("HOST_GAME_ERR") ? getenv("HOST_GAME_ERR") : ""; }
 
 /* The PC build's "running game": HOST_ROOT/running/<TITLEID>/main, an uncompressed NSO laid out as in
@@ -553,7 +540,7 @@ u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *runn
     err[0] = '\0';
     snprintf(p, sizeof(p), "%s/running/%016llX/main", s_root, (unsigned long long)app_id);
     FILE *f = fopen(p, "rb");
-    if (!f) return NULL;
+    if (!f) { snprintf(err, errsz, "No game is running."); return NULL; }
     *running = true;
     if (getenv("HOST_RUNNING_FAIL")) { fclose(f); snprintf(err, errsz, "test failure"); return NULL; }
     fseek(f, 0, SEEK_END);

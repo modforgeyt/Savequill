@@ -193,7 +193,6 @@ bool plat_path_allowed(const char *path) { return strncmp(path, "sdmc:/", 6) == 
 /* ---------- installed game files (item pictures) ---------- */
 
 #define GAME_DEV "gamedata"
-#define CODE_DEV "gamecode"
 static char s_game_err[200];
 const char *plat_game_last_error(void) { return s_game_err; }
 static void game_err(const char *what, Result rc)
@@ -203,7 +202,6 @@ static void game_err(const char *what, Result rc)
 }
 static int s_game_refs;
 static u64 s_game_app;
-static bool s_code_mounted, s_fsldr_ok;
 
 static const NcmStorageId GAME_WHERE[] = { NcmStorageId_SdCard, NcmStorageId_BuiltInUser, NcmStorageId_GameCard };
 
@@ -284,49 +282,6 @@ void plat_game_data_close(void)
     else game_data_unmount();
 }
 
-bool plat_game_code_open(u64 app_id, char *root, size_t rootsz)
-{
-    plat_game_code_close();
-    if (!app_id || (app_id & 0xFFF) || !root || rootsz < sizeof(CODE_DEV ":/")) return false;
-    Result rc = ncmInitialize();
-    if (R_FAILED(rc)) { game_err("Reading the list of installed games failed", rc); return false; }
-    /* The update first: an update holds the whole ExeFS of the newer version. Then the game itself. */
-    const u64 ids[2] = { app_id | 0x800, app_id };
-    NcmStorageId st[2];
-    char path[2][FS_MAX_PATH];
-    bool have[2];
-    for (int i = 0; i < 2; i++) have[i] = program_content(ids[i], &st[i], path[i]);
-    ncmExit();
-    if (!have[0] && !have[1]) { game_err("The game isn't installed on this Switch", 0); return false; }
-    /* The same call the system uses to start a game. Some setups don't allow it: then the caller
-     * offers the other ways. */
-    rc = fsldrInitialize();
-    s_fsldr_ok = R_SUCCEEDED(rc);
-    if (!s_fsldr_ok) { game_err("The system didn't let the app open the game's program (fsp-ldr)", rc); return false; }
-    FsFileSystem fs;
-    bool ok = false;
-    for (int i = 0; i < 2 && !ok; i++) {
-        FsCodeInfo info;
-        if (!have[i]) continue;
-        rc = fsldrOpenCodeFileSystem(&info, app_id, st[i], path[i], FsContentAttributes_All, &fs);
-        ok = R_SUCCEEDED(rc);
-    }
-    if (!ok) { game_err("Opening the game's program failed", rc); plat_game_code_close(); return false; }
-    if (fsdevMountDevice(CODE_DEV, fs) == -1) { game_err("Mounting the game's program failed", 0); plat_game_code_close(); return false; }   /* mount closes fs on failure */
-    s_game_err[0] = '\0';
-    s_code_mounted = true;
-    snprintf(root, rootsz, "%s:/", CODE_DEV);
-    return true;
-}
-
-void plat_game_code_close(void)
-{
-    if (s_code_mounted) fsdevUnmountDevice(CODE_DEV);
-    s_code_mounted = false;
-    if (s_fsldr_ok) fsldrExit();
-    s_fsldr_ok = false;
-}
-
 /* ---------- the running game's memory (read only) ---------- */
 
 #define MAIN_IMAGE_MAX (256u << 20)
@@ -385,14 +340,20 @@ u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *runn
     *n = 0;
     *running = false;
     err[0] = '\0';
-    if (!plat_applet_mode()) return NULL;   /* opened as a game itself: no other game runs */
+    if (!plat_applet_mode()) {   /* opened as a game itself: no other game runs */
+        snprintf(err, errsz, "Savequill was started in place of a game, so no game is running.");
+        return NULL;
+    }
     u64 pid = 0, tid = 0;
     Result rc = pmdmntInitialize();
-    if (R_FAILED(rc)) return NULL;
+    if (R_FAILED(rc)) { snprintf(err, errsz, "Checking for a running game failed: %s", rc_str(rc)); return NULL; }
     rc = pmdmntGetApplicationProcessId(&pid);
+    bool none = R_FAILED(rc);
     if (R_SUCCEEDED(rc)) rc = pmdmntGetProgramId(&tid, pid);
     pmdmntExit();
-    if (R_FAILED(rc) || tid != app_id) return NULL;
+    if (none) { snprintf(err, errsz, "No game is running."); return NULL; }
+    if (R_FAILED(rc)) { snprintf(err, errsz, "Checking the running game failed: %s", rc_str(rc)); return NULL; }
+    if (tid != app_id) { snprintf(err, errsz, "The game that's running isn't the one this save is for."); return NULL; }
     *running = true;
     LoaderModuleInfo mods[16];
     s32 nm = 0;
@@ -473,6 +434,7 @@ bool plat_current_user(u64 uid[2])
 }
 
 const char *plat_switch_dir(void) { return "sdmc:/switch"; }
+const char *plat_sd_root(void) { return "sdmc:/"; }
 
 bool plat_can_launch(void) { return !plat_applet_mode(); }
 

@@ -1,10 +1,11 @@
-# Splatoon 3 with main and RSDB read from the installed game (S3_FROM_GAME=1): nothing copied by hand.
+# Splatoon 3 with main found in an nxdumptool dump and RSDB read from the installed game (S3_FROM_GAME=1):
+# nothing copied by hand.
 wait 2
 press DOWN
 press A
 wait 1
 press A
-wait 2
+wait 4
 shot g1_s3_table_from_game
 press A
 wait 1

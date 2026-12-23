@@ -12,7 +12,7 @@ Files here:
 | Title | Savequill |
 | Author | Modforge |
 | Category | tool (the same as JKSV and Checkpoint) |
-| Version | 1.1.1 |
+| Version | 1.1.2 |
 | License | GPLv3 (from the project's LICENSE file) |
 | Short description | Edit and back up your game saves |
 | Installs to | /switch/savequill/savequill.nro |

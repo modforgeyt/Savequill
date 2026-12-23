@@ -19,7 +19,7 @@ A save editor and backup manager for a Nintendo Switch running Atmosphère. Made
 2. Hold **R** while starting any game to open the Homebrew Menu with full memory, then start Savequill.
 3. Close the game whose save you want to edit first.
 
-**Splatoon 3:** the save's key comes from your own game. Start Splatoon 3, press Home, open Savequill from the Album, and open Edit collectables. Then close the game and open Edit collectables again.
+**Splatoon 3:** the save is locked with a key inside the game, and the Switch won't let apps open a game's program. Dump it once with [nxdumptool](https://github.com/DarkMatterCore/nxdumptool): pick Splatoon 3, then **nca / nca fs dump options**, **dump update**, **Program #0**, **FS section #1: ExeFS**, and start the dump. Savequill finds `main` in nxdumptool's folder by itself and checks it against the save's checksum before anything is changed. For **Unlock items**, dump **FS section #2** (RomFS) the same way.
 
 ## More
 

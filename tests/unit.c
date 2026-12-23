@@ -4862,9 +4862,8 @@ static void fmt_codes(const char *f, char *out, size_t outsz)
     out[k] = '\0';
 }
 
-extern int host_code_opens;
 
-/* The game file mounts: one shared mount per game, opens and closes pair up, program files apart. */
+/* The game file mounts: one shared mount per game, opens and closes pair up. */
 static void test_game_mounts(const char *root)
 {
     char r1[PATH_LEN], r2[PATH_LEN], r3[PATH_LEN], f[PATH_LEN];
@@ -4885,17 +4884,6 @@ static void test_game_mounts(const char *root)
     plat_game_data_close();   /* one close too many does nothing */
     CHECK(host_game_opens == base);
     CHECK(!plat_game_data_open(0x0100CCCC00000000ull, r1, sizeof(r1)) && host_game_opens == base);
-    /* program files: missing, an update ID (not allowed), then present */
-    CHECK(!plat_game_code_open(a, r1, sizeof(r1)) && host_code_opens == 0);
-    CHECK(!plat_game_code_open(a | 0x800, r1, sizeof(r1)) && host_code_opens == 0);
-    snprintf(f, sizeof(f), "%s/exefs/%016llX", root, (unsigned long long)a);
-    CHECK(fs_mkdirs(f) == 0);
-    CHECK(plat_game_code_open(a, r1, sizeof(r1)) && host_code_opens == 1);
-    CHECK(plat_game_code_open(a, r1, sizeof(r1)) && host_code_opens == 1);   /* opening again closes the first */
-    plat_game_code_close();
-    plat_game_code_close();
-    CHECK(host_code_opens == 0);
-    CHECK(!plat_game_code_open(a, r1, 4) && host_code_opens == 0);   /* root too small */
     printf("game mounts ok\n");
 }
 

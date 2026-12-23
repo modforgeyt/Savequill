@@ -45,7 +45,7 @@ INCLUDES	:=	include
 #ROMFS	:=	romfs
 APP_TITLE	:=	Savequill
 APP_AUTHOR	:=	Modforge
-APP_VERSION	:=	1.1.1
+APP_VERSION	:=	1.1.2
 
 #---------------------------------------------------------------------------------
 # options for code generation

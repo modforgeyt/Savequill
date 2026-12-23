@@ -14,21 +14,28 @@ w(f"{s}/1/save.dat", gf.splat2())
 #    (S3_NO_MAIN=1 leaves main out, to test the instructions)
 import splat3_ref
 w(f"{s}/2/save.dat", splat3_ref.encode(splat3_ref.TEST_TABLE, 0x1234ABCD, splat3_ref.plain(splat3_ref.sample_roots())))
-#    S3_FROM_GAME=1 puts main and RSDB in the installed game's files instead (ROOT/exefs and ROOT/romfs),
+#    S3_FROM_GAME=1 puts main in an nxdumptool ExeFS dump on the SD card and RSDB in the installed game's
+#    files (ROOT/romfs), so nothing is copied by hand,
 #    S3_FROM_GAME=running puts main where the PC build reads "the running game" (ROOT/running),
-#    S3_FROM_GAME=wrong puts a main with another key table there, and keeps the SD card copy unless S3_NO_MAIN.
+#    S3_FROM_GAME=wrong puts a main with another key table in the dump, and keeps the app folder copy unless S3_NO_MAIN.
+NXDT_EXEFS = ("nxdt_rw_poc", "NCA FS", "Splatoon 3 [0100C2500FC20800][v917504]", "Program #0", "FS section #1")
 S3_GAME = os.environ.get("S3_FROM_GAME", "")
 S3_TID = "0100C2500FC20000"
-if S3_GAME == "1":
-    w(os.path.join(root, "exefs", S3_TID, "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE))
+#    S3_FROM_GAME=dump puts both main and RSDB in nxdumptool dumps (ExeFS and RomFS), with no installed game files.
+NXDT_ROMFS = NXDT_EXEFS[:-1] + ("FS section #2",)
+if S3_GAME in ("1", "dump"):
+    w(os.path.join(root, *NXDT_EXEFS, "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE))
+    # a RomFS dump beside it, with a decoy file called main deeper down: the ExeFS one is found first
+    w(os.path.join(root, "nxdt_rw_poc", "NCA FS", "Splatoon 3 [0100C2500FC20800][v917504]", "Program #0", "FS section #2", "a", "b", "c", "main"), b"not an nso")
 elif S3_GAME == "running":   # the game running, as seen in memory (no main on the SD card or in the game's files)
     w(os.path.join(root, "running", S3_TID, "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE, compress=False))
 elif S3_GAME == "wrong":
-    w(os.path.join(root, "exefs", S3_TID, "main"), splat3_ref.make_nso([x ^ 0x5A5A0001 for x in splat3_ref.TEST_TABLE]))
-if not os.environ.get("S3_NO_MAIN") and S3_GAME not in ("1", "running"):
+    w(os.path.join(root, *NXDT_EXEFS, "main"), splat3_ref.make_nso([x ^ 0x5A5A0001 for x in splat3_ref.TEST_TABLE]))
+if not os.environ.get("S3_NO_MAIN") and S3_GAME not in ("1", "running", "dump"):
     w(os.path.join(root, "app", "splatoon3", "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE))
 if os.environ.get("ZS_TOOL") and not os.environ.get("S3_NO_RSDB"):
-    rsdb_dir = os.path.join(root, "romfs", S3_TID, "RSDB") if S3_GAME == "1" else os.path.join(root, "app", "splatoon3", "RSDB")
+    rsdb_dir = (os.path.join(root, "romfs", S3_TID, "RSDB") if S3_GAME == "1" else
+                os.path.join(root, *NXDT_ROMFS, "RSDB") if S3_GAME == "dump" else os.path.join(root, "app", "splatoon3", "RSDB"))
     splat3_ref.write_rsdb(rsdb_dir, zs_tool=os.environ["ZS_TOOL"])
 # 3, 4: Super Mario Odyssey style: CRC32 at 0 over 4..EOF
 for n in (3, 4):
