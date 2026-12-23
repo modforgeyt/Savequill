@@ -235,6 +235,138 @@ static bool program_content(u64 meta_id, NcmStorageId *storage, char path[FS_MAX
     return found;
 }
 
+/* ---------- the installed program file, read raw (gameread.c) ---------- */
+static NcmContentStorage s_nca_cs;
+static NcmContentId s_nca_cid;
+static bool s_nca_open;
+
+bool plat_nca_open(u64 app_id, char *what, size_t whatsz, char *err, size_t errsz)
+{
+    plat_nca_close();
+    Result rc = ncmInitialize();
+    if (R_FAILED(rc)) { snprintf(err, errsz, "The content service didn't start: %s", rc_str(rc)); return false; }
+    bool found = false;
+    u32 best = 0;
+    Result last = 0;
+    for (int upd = 1; upd >= 0 && !found; upd--) {   /* the update holds the newest program */
+        u64 meta = upd ? (app_id | 0x800) : app_id;
+        for (size_t i = 0; i < sizeof(GAME_WHERE) / sizeof(*GAME_WHERE); i++) {
+            NcmContentMetaDatabase db;
+            if (R_FAILED(ncmOpenContentMetaDatabase(&db, GAME_WHERE[i]))) continue;
+            NcmContentMetaKey key;
+            NcmContentId cid;
+            NcmContentStorage cs;
+            rc = ncmContentMetaDatabaseGetLatestContentMetaKey(&db, &key, meta);
+            if (R_SUCCEEDED(rc) && key.id == meta && (!found || key.version > best)) {
+                rc = ncmContentMetaDatabaseGetContentIdByType(&db, &cid, &key, NcmContentType_Program);
+                if (R_SUCCEEDED(rc)) rc = ncmOpenContentStorage(&cs, GAME_WHERE[i]);
+                if (R_SUCCEEDED(rc)) {
+                    if (found) ncmContentStorageClose(&s_nca_cs);
+                    s_nca_cs = cs;
+                    s_nca_cid = cid;
+                    best = key.version;
+                    found = true;
+                    snprintf(what, whatsz, upd ? "update v%u" : "game v%u", (unsigned)key.version);
+                }
+            }
+            if (R_FAILED(rc)) last = rc;
+            ncmContentMetaDatabaseClose(&db);
+        }
+    }
+    if (!found) {
+        ncmExit();
+        if (last) snprintf(err, errsz, "Splatoon 3's program isn't installed, or the content list couldn't be read: %s", rc_str(last));
+        else snprintf(err, errsz, "Splatoon 3's program isn't installed on this Switch.");
+        return false;
+    }
+    s_nca_open = true;
+    return true;
+}
+
+bool plat_nca_read(u64 off, void *buf, size_t n)
+{
+    return s_nca_open && R_SUCCEEDED(ncmContentStorageReadContentIdFile(&s_nca_cs, buf, n, &s_nca_cid, (s64)off));
+}
+
+void plat_nca_close(void)
+{
+    if (!s_nca_open) return;
+    ncmContentStorageClose(&s_nca_cs);
+    ncmExit();
+    s_nca_open = false;
+}
+
+static bool bis_read(void *ctx, u64 off, void *buf, size_t n)
+{
+    return R_SUCCEEDED(fsStorageRead((FsStorage *)ctx, (s64)off, buf, n));
+}
+
+bool plat_es_tickets(bool personalized, EsTicketFiles *out, char *err, size_t errsz)
+{
+    FsStorage st;
+    Result rc = fsOpenBisStorage(&st, FsBisPartitionId_System);
+    if (R_FAILED(rc)) { snprintf(err, errsz, "The system partition couldn't be opened: %s", rc_str(rc)); return false; }
+    bool ok = es_tickets_load(bis_read, &st, personalized, out, err, errsz);
+    fsStorageClose(&st);
+    return ok;
+}
+
+#define ES_PROGRAM_ID 0x0100000000000033ull
+
+u8 *plat_es_memory(size_t *n, char *err, size_t errsz)
+{
+    *n = 0;
+    if (!envIsSyscallHinted(0x60) || !envIsSyscallHinted(0x69) || !envIsSyscallHinted(0x6A)) {
+        snprintf(err, errsz, "This setup doesn't let the app read system memory (debug calls not allowed).");
+        return NULL;
+    }
+    u64 pid = 0;
+    Result rc = pmdmntInitialize();
+    if (R_SUCCEEDED(rc)) {
+        rc = pmdmntGetProcessId(&pid, ES_PROGRAM_ID);
+        pmdmntExit();
+    }
+    if (R_FAILED(rc)) { snprintf(err, errsz, "The ticket service wasn't found: %s", rc_str(rc)); return NULL; }
+    Handle h = INVALID_HANDLE;
+    rc = svcDebugActiveProcess(&h, pid);   /* pauses ES until the handle is closed: keep it short */
+    if (R_FAILED(rc)) { snprintf(err, errsz, "Reading the ticket service failed: %s", rc_str(rc)); return NULL; }
+    u8 *data = NULL;
+    size_t size = 0;
+    u64 addr = 0;
+    bool ok = true;
+    do {
+        MemoryInfo mi;
+        u32 pi;
+        rc = svcQueryDebugProcessMemory(&mi, &pi, h, addr);
+        if (R_FAILED(rc)) { snprintf(err, errsz, "Reading the ticket service failed: %s", rc_str(rc)); ok = false; break; }
+        u64 next = mi.addr + mi.size;
+        if (next <= addr) break;
+        addr = next;
+        if (mi.attr || !(mi.perm & Perm_R) || !mi.size) continue;   /* as nxdumptool memRetrieveProgramMemory */
+        if (mi.size > 256ull * 1024 * 1024 || size + mi.size > 256ull * 1024 * 1024) {
+            snprintf(err, errsz, "The ticket service's memory is too big to read.");
+            ok = false;
+            break;
+        }
+        u8 *t = realloc(data, size + mi.size);
+        if (!t) { snprintf(err, errsz, "Not enough memory to read the ticket service."); ok = false; break; }
+        data = t;
+        rc = svcReadDebugProcessMemory(data + size, h, mi.addr, mi.size);
+        if (R_FAILED(rc)) { snprintf(err, errsz, "Reading the ticket service failed: %s", rc_str(rc)); ok = false; break; }
+        size += mi.size;
+    } while (addr != 0);
+    svcCloseHandle(h);
+    if (!ok || !size) {
+        if (ok) snprintf(err, errsz, "No readable memory was found in the ticket service.");
+        if (data) { memset(data, 0, size); free(data); }
+        return NULL;
+    }
+    *n = size;
+    return data;
+}
+
+u32 plat_system_version(void) { return hosversionGet() & 0xFFFFFF; }
+
 /* The base game's RomFS, found through the content databases. Used when the direct call isn't allowed. */
 static bool game_fs_from_ncm(u64 app_id, FsFileSystem *out)
 {

@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include "gameread.h"
 #include <time.h>
 
 /* field_screen results: a link index (>= 0), or one of these. FE_TAB0 - i is "go to tab i". */
@@ -969,8 +970,6 @@ static void s3_find(const char *name, bool want_dir, S3Finds *out)
     if (out->n > 1) qsort(out->f, (size_t)out->n, sizeof(out->f[0]), s3_newest_first);
 }
 
-/* What the last search for the key looked at, for the message when nothing worked. */
-static char s3_running_note[300];
 
 /* Keeps the ability names, if they look right. */
 static void s3_keep_abilities(const char *t)
@@ -993,10 +992,7 @@ bool collect_splat3_running(void)
     char err[300] = "";
     ui_busy("Looking for Splatoon 3 running...");
     u8 *img = plat_running_main(S3_TITLE_ID, &n, off, size, &running, err, sizeof(err));
-    if (!running) {
-        snprintf(s3_running_note, sizeof(s3_running_note), "%s", err);
-        return false;
-    }
+    if (!running) return false;
     if (img) {
         ui_busy("Reading the key from Splatoon 3...");
         u32 t[S3_TABLE_N];
@@ -1145,15 +1141,44 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
     }
 
     if (e == S3_BAD_CHECK) {
-        /* main from the SD card: a copy in the app's folder, or wherever nxdumptool dumped it, newest first */
-        char err[300] = "", used[PATH_LEN] = "";
+        char err[300] = "", used[PATH_LEN] = "", gr_why[600] = "";
         int tried = 0;
         bool table_ok = false;
-        S3Finds *mains = malloc(sizeof(*mains));
+        /* First main straight from Splatoon 3 on this Switch (nxdumptool's way, with prod.keys). */
+        {
+            u8 *gm = NULL;
+            size_t gmn = 0;
+            ui_busy("Reading main from Splatoon 3 on this Switch...");
+            if (gameread_exefs_file(S3_TITLE_ID, "main", (size_t)256 << 20, &gm, &gmn, gr_why, sizeof(gr_why))) {
+                if (!splat3_table_from_main(gm, gmn, s3_table, err, sizeof(err))) {
+                    snprintf(gr_why, sizeof(gr_why), "%s", err);
+                } else {
+                    e = splat3_decode(s3_table, orig, size, &plain, &pn);
+                    if (e != S3_BAD_CHECK) {
+                        table_ok = true;
+                        snprintf(used, sizeof(used), "Splatoon 3 on this Switch");
+                    } else {
+                        snprintf(gr_why, sizeof(gr_why), "Splatoon 3 on this Switch is another version than this save. "
+                                 "Update the game, play it once, then try again.");
+                    }
+                }
+                char *ab = calloc(1, S3_ENUM_MAX + 1), dir[PATH_LEN], aerr[200];
+                if (ab && splat3_abilities_from_main(gm, gmn, ab, S3_ENUM_MAX + 1, aerr, sizeof(aerr)) &&
+                    s3_path(dir, sizeof(dir), "") && fs_mkdirs(dir) == 0)
+                    s3_keep_abilities(ab);
+                free(ab);
+                free(gm);
+            }
+        }
+        /* Then main from the SD card: a copy in the app's folder, or wherever nxdumptool dumped it, newest first */
+        S3Finds *mains = table_ok ? NULL : malloc(sizeof(*mains));
+        if (!table_ok && !mains) { ui_message("Can't open this save", "Not enough memory. Nothing was changed."); free(orig); return; }
+        if (mains) {
         if (!mains) { ui_message("Can't open this save", "Not enough memory. Nothing was changed."); free(orig); return; }
         ui_busy("Looking for main on the SD card...");
         s3_find("main", false, mains);
-        for (int i = 0; i < mains->n && !table_ok; i++) {
+        }
+        for (int i = 0; mains && i < mains->n && !table_ok; i++) {
             size_t mn = 0;
             ui_busy("Reading main...");
             u8 *m = s3_read_main(mains->f[i].path, &mn);
@@ -1171,7 +1196,7 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
             }
             free(m);
         }
-        bool more = mains->more;
+        bool more = mains && mains->more;
         free(mains);
         if (!table_ok) {
             char found[420];
@@ -1180,21 +1205,24 @@ void collect_splat3(EditCtx *ctx, const char *path, const char *ban_warning)
             else snprintf(found, sizeof(found), "%d main files were found, but none opened this save%s. Last: %s", tried,
                           more ? " (more were skipped)" : "", err);
             ui_message("The save's key is needed",
-                       "%sThe save is locked with a key inside Splatoon 3. The app can't open the game's files itself, "
-                       "so dump them once with nxdumptool:\n"
-                       "1. Pick Splatoon 3, then nca / nca fs dump options.\n"
-                       "2. Choose dump update, Program #0, FS section #1: ExeFS, and start the dump.\n"
-                       "3. Open Edit collectables again: the app finds main by itself.\n\n"
-                       "Details: %s%s%s\n\nNothing was changed.",
+                       "%sThe save is locked with a key inside Splatoon 3, and it couldn't be read from the game.\n\n"
+                       "From the game: %s\nOn the SD card: %s\n\n"
+                       "The game is read with your console's prod.keys in /switch (made with Lockpick_RCM). Or dump "
+                       "main with nxdumptool (Splatoon 3, nca / nca fs dump options, dump update, Program #0, FS "
+                       "section #1: ExeFS) and the app finds it. Nothing was changed.",
                        had_table ? "The saved key doesn't open this save (the game may have been updated).\n\n" : "",
-                       found, !tried && s3_running_note[0] ? "\nRunning game: " : "", !tried ? s3_running_note : "");
+                       gr_why, found);
             free(plain);
             free(orig);
             return;
         }
+        bool from_game = !strcmp(used, "Splatoon 3 on this Switch");
         if (e == S3_OK && !s3_store_table(s3_table))
-            ui_message("Key table not kept", "The save opened, but the key table couldn't be written to the SD card. "
-                       "Keep main where it is for next time.");
+            ui_message("Key table not kept", "The save opened, but the key table couldn't be written to the SD card. %s",
+                       from_game ? "The app reads it from the game again next time." : "Keep main where it is for next time.");
+        else if (e == S3_OK && from_game)
+            ui_message("Key table found", "The key table was read from Splatoon 3 on this Switch and opened this save, so "
+                       "it's the right one. It's kept on the SD card now, so the game is only read again after an update.");
         else if (e == S3_OK)
             ui_message("Key table found", "The key table in\n%s\nopened this save, so it's the right one. It's kept on the "
                        "SD card now, so main isn't needed again until a game update.", used);

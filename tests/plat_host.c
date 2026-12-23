@@ -530,6 +530,85 @@ void plat_game_data_close(void)
 
 const char *plat_game_last_error(void) { return getenv("HOST_GAME_ERR") ? getenv("HOST_GAME_ERR") : ""; }
 
+/* ---------- the installed program file (gameread.c) ----------
+ * The PC build reads HOST_ROOT/contents/<TITLEID>.nca (the update's ID first), the ticket save's files
+ * from HOST_ROOT/es/common/ (or es/personalized/) and the ticket service's memory from
+ * HOST_ROOT/es/memory.bin. HOST_SYSVER sets the system version (hex, default 0x150000). */
+static FILE *s_nca;
+
+bool plat_nca_open(u64 app_id, char *what, size_t whatsz, char *err, size_t errsz)
+{
+    plat_nca_close();
+    char p[700];
+    for (int upd = 1; upd >= 0; upd--) {
+        snprintf(p, sizeof(p), "%s/contents/%016llX.nca", s_root, (unsigned long long)(upd ? (app_id | 0x800) : app_id));
+        if ((s_nca = fopen(p, "rb"))) {
+            snprintf(what, whatsz, upd ? "update v917504" : "game v0");
+            return true;
+        }
+    }
+    snprintf(err, errsz, "Splatoon 3's program isn't installed on this Switch.");
+    return false;
+}
+
+bool plat_nca_read(u64 off, void *buf, size_t n)
+{
+    if (!s_nca || (off % 16) != 0 || fseek(s_nca, (long)off, SEEK_SET) != 0) return false;
+    return fread(buf, 1, n, s_nca) == n;
+}
+
+void plat_nca_close(void)
+{
+    if (s_nca) fclose(s_nca);
+    s_nca = NULL;
+}
+
+static u8 *host_file(const char *rel, size_t *n)
+{
+    char p[700];
+    snprintf(p, sizeof(p), "%s/%s", s_root, rel);
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *b = malloc(sz > 0 ? (size_t)sz : 1);
+    if (b && fread(b, 1, (size_t)sz, f) != (size_t)sz) { free(b); b = NULL; }
+    fclose(f);
+    *n = (size_t)sz;
+    return b;
+}
+
+bool plat_es_tickets(bool personalized, EsTicketFiles *out, char *err, size_t errsz)
+{
+    memset(out, 0, sizeof(*out));
+    const char *d = personalized ? "es/personalized" : "es/common";
+    char a[64], b[64];
+    snprintf(a, sizeof(a), "%s/ticket_list.bin", d);
+    snprintf(b, sizeof(b), "%s/ticket.bin", d);
+    out->list = host_file(a, &out->list_n);
+    out->tik = host_file(b, &out->tik_n);
+    if (!out->list || !out->tik) {
+        es_tickets_free(out);
+        snprintf(err, errsz, "/save/80000000000000e%c isn't on the partition.", personalized ? '2' : '1');
+        return false;
+    }
+    return true;
+}
+
+u8 *plat_es_memory(size_t *n, char *err, size_t errsz)
+{
+    u8 *m = host_file("es/memory.bin", n);
+    if (!m) { *n = 0; snprintf(err, errsz, "Reading the ticket service failed: 2001-0123 (0x7E01)"); }
+    return m;
+}
+
+u32 plat_system_version(void)
+{
+    const char *v = getenv("HOST_SYSVER");
+    return v ? (u32)strtoul(v, NULL, 16) : 0x150000;
+}
+
 /* The PC build's "running game": HOST_ROOT/running/<TITLEID>/main, an uncompressed NSO laid out as in
  * memory. HOST_RUNNING_FAIL=1 makes reading it fail. */
 u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *running, char *err, size_t errsz)

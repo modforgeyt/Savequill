@@ -31,7 +31,12 @@ elif S3_GAME == "running":   # the game running, as seen in memory (no main on t
     w(os.path.join(root, "running", S3_TID, "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE, compress=False))
 elif S3_GAME == "wrong":
     w(os.path.join(root, *NXDT_EXEFS, "main"), splat3_ref.make_nso([x ^ 0x5A5A0001 for x in splat3_ref.TEST_TABLE]))
-if not os.environ.get("S3_NO_MAIN") and S3_GAME not in ("1", "running", "dump"):
+#    S3_FROM_GAME=builtin (or builtin_<mode>, see gameread_fixture.py) puts made-up encrypted game files,
+#    a ticket and prod.keys where the PC build's built-in reader looks, and no main anywhere else.
+if S3_GAME.startswith("builtin"):
+    import gameread_fixture
+    gameread_fixture.make(root, S3_GAME[8:] or "plain", splat3_ref.make_nso(splat3_ref.TEST_TABLE))
+if not os.environ.get("S3_NO_MAIN") and S3_GAME not in ("1", "running", "dump") and not S3_GAME.startswith("builtin"):
     w(os.path.join(root, "app", "splatoon3", "main"), splat3_ref.make_nso(splat3_ref.TEST_TABLE))
 if os.environ.get("ZS_TOOL") and not os.environ.get("S3_NO_RSDB"):
     rsdb_dir = (os.path.join(root, "romfs", S3_TID, "RSDB") if S3_GAME == "1" else

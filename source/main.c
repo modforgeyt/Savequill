@@ -1727,7 +1727,7 @@ static void draw_about(SDL_Rect a)
                        "Tears of the Kingdom, Miitopia, Tomodachi Life and Bloons TD 5.", x, y, w, T.text_dim, true) + 18;
     gfx_text_wrap(FONT_SMALL,
                   "Built with libnx and SDL2. Splatoon 2 code from effective-spoon (GPL-3.0), Splatoon 3 format from "
-                  "Kalamar (MIT). Save formats from Marc "
+                  "Kalamar (MIT), game reading from nxdumptool by DarkMatterCore (GPL-3.0). Save formats from Marc "
                   "Robledo's savegame-editors, Brionjv's Miitopia editor and ltd-save-editor. Thanks to JKSV and EdiZon.",
                   x, y, w, T.text_dim, true);
 }
@@ -1948,7 +1948,8 @@ static void about_box(void)
                APP_CREDIT "\n\nBack up, edit and restore your game saves. Edits are written only when you save, after a backup of "
                "the whole save.\n\n%s\n\nBuilt with libnx and SDL2. Save research from the EdiZon configs, Marc Robledo's "
                "savegame-editors, Kalamar, effective-spoon, NHSE, PKHeX, turtle-insect's editors and others, all listed "
-               "in the README. Thanks to JKSV and EdiZon.", BAN_WARNING);
+               "in the README. Reading game files uses code from nxdumptool by DarkMatterCore (GPL-3.0). Thanks to "
+               "JKSV and EdiZon.", BAN_WARNING);
 }
 
 static void settings_screen(void)

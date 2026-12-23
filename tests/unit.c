@@ -5115,14 +5115,194 @@ static void test_new(const char *root)
     }
 }
 
+
+/* ---------- the built-in game reader (gameread.c, es_tickets.c, fat_ro.c, nxdt_save.c) ---------- */
+#include "../source/gameread.h"
+#include "../source/fat_ro.h"
+#include "../source/es_tickets.h"
+#include "../source/nxdt_shim.h"
+
+static bool gr_file_read(void *ctx, u64 off, void *buf, size_t n)
+{
+    FILE *f = ctx;
+    return fseek(f, (long)off, SEEK_SET) == 0 && fread(buf, 1, n, f) == n;
+}
+
+static const char *gr_py(void)
+{
+    const char *py = getenv("UNIT_PY");
+    return py && *py ? py : "python3";
+}
+
+static const char *gr_dir(void)
+{
+    const char *t = getenv("UNIT_TESTS");
+    return t && *t ? t : ".";
+}
+
+/* Writes the made-up game files for mode, then reads main; NULL if it failed (why says why). */
+static u8 *gr_run(const char *root, const char *mode, size_t max, size_t *n, char *why, size_t whysz)
+{
+    char cmd[2048];
+    snprintf(cmd, sizeof(cmd), "PYTHONPATH='%s' %s -I '%s/gameread_fixture.py' '%s' %s", gr_dir(), gr_py(), gr_dir(), root, mode);
+    if (system(cmd) != 0) { snprintf(why, whysz, "fixture failed"); return NULL; }
+    u8 *m = NULL;
+    *n = 0;
+    return gameread_exefs_file(0x0100C2500FC20000ull, "main", max, &m, n, why, whysz) ? m : NULL;
+}
+
+static bool gr_same_as_expected(const char *root, const u8 *m, size_t n)
+{
+    char p[PATH_LEN];
+    size_t en = 0;
+    snprintf(p, sizeof(p), "%s/expected_main.bin", root);
+    u8 *e = load_file(p, &en);
+    bool same = e && en == n && !memcmp(e, m, n);
+    free(e);
+    return same;
+}
+
+static void test_gameread(const char *root)
+{
+    /* HMAC-SHA256 used by the save reader on PC (RFC 4231 test case 2) */
+    u8 mac[32];
+    hmacSha256CalculateMac(mac, "Jefe", 4, "what do ya want for nothing?", 28);
+    static const u8 want[32] = { 0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95, 0x75, 0xc7,
+                                 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9, 0x64, 0xec, 0x38, 0x43 };
+    CHECK(!memcmp(mac, want, 32));
+
+    /* prod.keys lines */
+    const char *kt = "; comment\r\nHEADER_KEY = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\r\n"
+                     "titlekek_0f=AABBCCDDEEFF00112233445566778899\n  titlekek_10 = 00\nbad_key = zz00112233445566778899aabbccddee\n"
+                     "titlekek_0e = 00112233445566778899aabbccddeeff00\n";
+    u8 k[32];
+    CHECK(gameread_key(kt, strlen(kt), "header_key", k, 32) && k[0] == 0 && k[31] == 0x1f);
+    CHECK(gameread_key(kt, strlen(kt), "titlekek_0f", k, 16) && k[0] == 0xAA && k[15] == 0x99);
+    CHECK(!gameread_key(kt, strlen(kt), "titlekek_10", k, 16));   /* too short */
+    CHECK(!gameread_key(kt, strlen(kt), "titlekek_0e", k, 16));   /* too long */
+    CHECK(!gameread_key(kt, strlen(kt), "bad_key", k, 16));       /* not hex */
+    CHECK(!gameread_key(kt, strlen(kt), "titlekek", k, 16));      /* only a prefix */
+    CHECK(!gameread_key(kt, strlen(kt), "master_key_00", k, 16));
+
+    /* Reading main through each kind of ticket, and each failure with its reason */
+    size_t n;
+    char why[600];
+    u8 *m;
+    static const char *good[] = { "plain", "v21", "v9", "keyarea" };
+    for (size_t i = 0; i < sizeof(good) / sizeof(*good); i++) {
+        m = gr_run(root, good[i], (size_t)256 << 20, &n, why, sizeof(why));
+        CHECK(m && gr_same_as_expected(root, m, n));
+        if (!m) printf("gameread %s: %s\n", good[i], why);
+        free(m);
+    }
+    setenv("HOST_SYSVER", "100000", 1);   /* 16.0.0: the 21.0.0 layout is still tried second */
+    m = gr_run(root, "v21", (size_t)256 << 20, &n, why, sizeof(why));
+    CHECK(m && gr_same_as_expected(root, m, n));
+    free(m);
+    m = gr_run(root, "v9", (size_t)256 << 20, &n, why, sizeof(why));
+    CHECK(m && gr_same_as_expected(root, m, n));
+    free(m);
+    unsetenv("HOST_SYSVER");
+    static const struct { const char *mode, *says; } bad[] = {
+        { "nokeys", "prod.keys wasn't found in /switch" },
+        { "oldkeys", "prod.keys has no titlekek_0f" },
+        { "wrongkeys", "header_key in prod.keys doesn't decrypt" },
+        { "wrongtk", "doesn't decrypt its ExeFS" },
+        { "personal", "personalized" },
+        { "noticket", "wasn't found in the system's ticket save" },
+        { "nomem", "couldn't be read from the ticket service. Reading the ticket service failed: 2001-0123" },
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        m = gr_run(root, bad[i].mode, (size_t)256 << 20, &n, why, sizeof(why));
+        CHECK(!m && strstr(why, bad[i].says) && strstr(why, "(update v"));
+        if (m || !strstr(why, bad[i].says)) printf("gameread %s: %s\n", bad[i].mode, why);
+        free(m);
+    }
+    m = gr_run(root, "plain", 1000, &n, why, sizeof(why));   /* bigger than allowed */
+    CHECK(!m && strstr(why, "bigger than"));
+    free(m);
+    char p[PATH_LEN];
+    snprintf(p, sizeof(p), "%s/contents/0100C2500FC20800.nca", root);
+    remove(p);
+    m = NULL;
+    CHECK(!gameread_exefs_file(0x0100C2500FC20000ull, "main", 1 << 20, &m, &n, why, sizeof(why)) && !m &&
+          strstr(why, "Game files: Splatoon 3's program isn't installed"));
+    /* A cut short program file */
+    free(gr_run(root, "plain", 1 << 20, &n, why, sizeof(why)));
+    {
+        size_t fn;
+        u8 *f = load_file(p, &fn);
+        CHECK(f && fn > 0x1000);
+        if (f && fn > 0x1000) put_file(p, f, fn - 0x400);   /* past rtld and main.npdm, into main */
+        free(f);
+        m = NULL;
+        CHECK(!gameread_exefs_file(0x0100C2500FC20000ull, "main", (size_t)256 << 20, &m, &n, why, sizeof(why)) && !m &&
+              strstr(why, "Reading the game's program file failed (main)"));
+        free(m);
+    }
+
+    /* The FAT reader, FAT32 and FAT16, and the ticket save reader on a file that isn't a save */
+    for (int fat32 = 1; fat32 >= 0; fat32--) {
+        char img[PATH_LEN], cmd[2048], exp[PATH_LEN + 16], err[200];
+        snprintf(img, sizeof(img), "%s/fat%d.img", root, fat32 ? 32 : 16);
+        snprintf(cmd, sizeof(cmd), "%s -I '%s/gameread_fixture.py' %s '%s'", gr_py(), gr_dir(), fat32 ? "fat" : "fat16", img);
+        CHECK(system(cmd) == 0);
+        snprintf(exp, sizeof(exp), "%s.expected", img);
+        size_t en = 0;
+        u8 *e = load_file(exp, &en);
+        FILE *f = fopen(img, "rb");
+        CHECK(e && f);
+        if (!e || !f) { free(e); if (f) fclose(f); continue; }
+        FatVol v;
+        FatFile ff;
+        CHECK(fat_mount(&v, gr_file_read, f, err, sizeof(err)) && v.fat32 == (fat32 != 0));
+        CHECK(fat_open(&v, "/save/80000000000000e1", &ff, err, sizeof(err)) && ff.size == en);
+        u8 *b = malloc(en + 1);
+        CHECK(b && fat_read(&v, &ff, 0, b, en) && !memcmp(b, e, en));
+        CHECK(fat_read(&v, &ff, 4095, b, 3000) && !memcmp(b, e + 4095, 3000));   /* across a cluster gap */
+        CHECK(!fat_read(&v, &ff, en - 10, b, 11));   /* past the end */
+        fat_close(&ff);
+        CHECK(fat_open(&v, "SAVE/80000000000000E1", &ff, err, sizeof(err)));   /* case and slashes */
+        fat_close(&ff);
+        CHECK(fat_open(&v, "/save/8000000000000120", &ff, err, sizeof(err)) && ff.size == 12 &&
+              fat_read(&v, &ff, 0, b, 12) && !memcmp(b, "not this one", 12));
+        fat_close(&ff);
+        CHECK(!fat_open(&v, "/save/80000000000000e2", &ff, err, sizeof(err)) && strstr(err, "isn't on the partition"));
+        CHECK(!fat_open(&v, "/save", &ff, err, sizeof(err)) && strstr(err, "is a folder"));
+        CHECK(!fat_open(&v, "/save/80000000000000e1/x", &ff, err, sizeof(err)));
+        fat_unmount(&v);
+        EsTicketFiles tf;
+        CHECK(!es_tickets_load(gr_file_read, f, false, &tf, err, sizeof(err)) && strstr(err, "couldn't be read") && !tf.list);
+        CHECK(!es_tickets_load(gr_file_read, f, true, &tf, err, sizeof(err)) && strstr(err, "isn't on the partition"));
+        free(b);
+        free(e);
+        fclose(f);
+    }
+    /* not a FAT volume at all */
+    {
+        char img[PATH_LEN], err[200];
+        snprintf(img, sizeof(img), "%s/notfat.img", root);
+        u8 junk[4096];
+        for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (u8)(i * 13);
+        put_file(img, junk, sizeof(junk));
+        FILE *f = fopen(img, "rb");
+        FatVol v;
+        CHECK(f && !fat_mount(&v, gr_file_read, f, err, sizeof(err)) && strstr(err, "FAT"));
+        if (f) fclose(f);
+    }
+    printf("gameread ok\n");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!plat_init()) return 2;
     const char *root = getenv("HOST_ROOT");
     const char *only = getenv("UNIT_ONLY");   /* e.g. UNIT_ONLY=appdir, for checking one part quickly */
-    if (only && (!strcmp(only, "appdir") || !strcmp(only, "home") || !strcmp(only, "xfer") || !strcmp(only, "new"))) {
+    if (only && (!strcmp(only, "appdir") || !strcmp(only, "home") || !strcmp(only, "xfer") || !strcmp(only, "new") ||
+                 !strcmp(only, "gameread"))) {
         if (!strcmp(only, "appdir")) test_appdir(root);
+        else if (!strcmp(only, "gameread")) test_gameread(root);
         else if (!strcmp(only, "new")) test_new(root);
         else if (!strcmp(only, "xfer")) { test_transfer(); test_mtp(); test_web(); }
         else { test_zipw(root); test_catalog(root); test_home(); test_mask(); test_sound(); }
@@ -5130,6 +5310,7 @@ int main(void)
         printf(fails ? "%d UNIT TEST(S) FAILED\n" : "ALL UNIT TESTS PASSED%.0d\n", fails);
         return fails ? 1 : 0;
     }
+    test_gameread(root);
     test_parsers();
     test_names();
     test_settings(root);

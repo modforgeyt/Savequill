@@ -12,7 +12,7 @@ open('$R/smo_full.bin', 'wb').write(smo_fake.make(7, full_stickers=True))"
 ZS_TOOL="$OUT/zs_tool" PYTHONPATH="$T" python3 "$T/game_fixtures.py" "$R"
 PYTHONPATH="$T" python3 -c "import fake_romfs; fake_romfs.make('$R', '$OUT/zs_tool')"
 HOST_ROOT="$R" HOST_SCRIPT="$R/script.txt" HOST_FONT=${HOST_FONT:-/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf} \
-  SDL_VIDEODRIVER=dummy UNIT_PY=python3 "$OUT/unit"
+  SDL_VIDEODRIVER=dummy UNIT_PY=python3 UNIT_TESTS="$T" "$OUT/unit"
 PYTHONPATH="$T" python3 "$T/check_s3_unlock.py" "$R/s3_unlocked.bin"
 PYTHONPATH="$T" python3 "$T/check_btd5.py" "$R/btd5_unlocked.save" "$R/btd5.save"
 PYTHONPATH="$T" python3 "$T/btd5_ref.py"

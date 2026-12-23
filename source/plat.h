@@ -63,6 +63,21 @@ const char *plat_game_last_error(void);
  * only: nothing in the game is changed. */
 u8 *plat_running_main(u64 app_id, size_t *n, u32 off[3], u32 size[3], bool *running, char *err, size_t errsz);
 
+/* ---- reading an installed game's program file (for gameread.c). All of these only read. ---- */
+#include "es_tickets.h"
+/* Opens the newest installed program file (NCA) of app_id: its update if one is installed, else the
+ * game. what says which (for messages). Only one is open at a time. */
+bool plat_nca_open(u64 app_id, char *what, size_t whatsz, char *err, size_t errsz);
+/* Reads the program file as stored (still encrypted). */
+bool plat_nca_read(u64 off, void *buf, size_t n);
+void plat_nca_close(void);
+/* ticket_list.bin and ticket.bin from the system's ticket save (common or personalized). */
+bool plat_es_tickets(bool personalized, EsTicketFiles *out, char *err, size_t errsz);
+/* The ticket service's (ES) memory, for its volatile ticket keys. free() it; NULL with why. */
+u8 *plat_es_memory(size_t *n, char *err, size_t errsz);
+/* The system version, as major << 16 | minor << 8 | micro. */
+u32 plat_system_version(void);
+
 /* ---------- home screen ---------- */
 typedef struct {
     bool battery_known;

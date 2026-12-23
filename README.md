@@ -19,7 +19,7 @@ A save editor and backup manager for a Nintendo Switch running Atmosphère. Made
 2. Hold **R** while starting any game to open the Homebrew Menu with full memory, then start Savequill.
 3. Close the game whose save you want to edit first.
 
-**Splatoon 3:** the save is locked with a key inside the game, and the Switch won't let apps open a game's program. Dump it once with [nxdumptool](https://github.com/DarkMatterCore/nxdumptool): pick Splatoon 3, then **nca / nca fs dump options**, **dump update**, **Program #0**, **FS section #1: ExeFS**, and start the dump. Savequill finds `main` in nxdumptool's folder by itself and checks it against the save's checksum before anything is changed. For **Unlock items**, dump **FS section #2** (RomFS) the same way.
+**Splatoon 3:** the save is locked with a key inside the game. Savequill reads it from Splatoon 3 on your Switch, the way nxdumptool does, so you need your console's `prod.keys` in `/switch` on the SD card (make it once with Lockpick_RCM, and again after a system update). Then open Splatoon 3 and pick **Edit collectables**. The key is checked against the save's checksum before anything is changed. If reading the game fails, the message says which step failed, and an nxdumptool ExeFS dump of `main` on the SD card still works: Savequill finds it by itself.
 
 ## More
 
@@ -32,6 +32,7 @@ Savequill is made by Modforge.
 This app is under the GNU General Public License v3 (`LICENSE`), because its Splatoon 2 code is a port of effective-spoon by 3096 and khang06, which is GPL-3.0.
 
 - Splatoon 3 save format, key table finder and the item unlock method: Kalamar, MIT License, Copyright (c) 2026 The Kalamar contributors. The full license is in `docs/licenses/Kalamar-MIT.txt`.
+- Reading the installed game: nxdumptool by DarkMatterCore (https://github.com/DarkMatterCore/nxdumptool), GPL-3.0-or-later. `source/nxdt_save.c` and `source/nxdt_save.h` are its system save reader (Copyright (c) 2019-2020 shchmue, 2020-2026 DarkMatterCore), with small changes noted at the top; `source/gameread.c` follows its key, ticket and NCA steps.
 - Zelda save layouts, field hashes, limits and item names: Marc Robledo's savegame-editors, MIT License, Copyright (c) 2017-2023 Marc Robledo.
 - Miitopia offsets: Brionjv's Miitopia Save Editor (Switch version), MIT License.
 - Tomodachi Life: Living the Dream save layout: ltd-save-editor by alexislours and the TLModding web editor (AGPL-3.0). `source/ltd_lists.c` is generated from alexislours' item lists by `tools/gen_ltd_lists.py`, so that one file is under AGPL-3.0 (GPL-3.0 section 13 allows the two to be combined).
