@@ -2,7 +2,7 @@
 
 A save editor and backup manager for a Nintendo Switch running Atmosphère. Made by Modforge.
 
-> **Don't take edited saves online.** Nintendo can ban your console for it, above all in Splatoon 2 and 3. Test offline or on emuMMC, and keep your backups. Savequill hasn't been tested on a real Switch yet.
+> **Don't take edited saves online.** Nintendo can ban your console for it, above all in Splatoon 2 and 3. Test offline or on emuMMC, and keep your backups.
 
 ![Main screen](docs/main.png)
 
